@@ -180,6 +180,7 @@ fun CaliEduApp(
                             onScaleCommit = vm::commitTextScale,
                             onReadingBar = vm::setReadingBar,
                             onStats = vm::setStatsStrip,
+                            onRecentRule = vm::setRecentRule,
                         )
 
                         Screen.STYLE -> StyleScreen(

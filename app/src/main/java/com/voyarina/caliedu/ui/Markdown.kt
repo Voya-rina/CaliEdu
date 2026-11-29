@@ -1,8 +1,11 @@
 package com.voyarina.caliedu.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -678,6 +681,13 @@ private fun Cell(text: String, header: Boolean, width: Dp, skin: Skin) {
 @Composable
 private fun QuizCard(node: MdNode.Quiz, skin: Skin) {
     var open by remember(node.answer) { mutableStateOf(false) }
+    // 默认涟漪是圆形波：答案在点击瞬间展开，波还按原圆心继续放大，
+    // 看起来就是文字中间鼓出一个大阴影。这里换成短促的底色过渡。
+    val answerBg by animateColorAsState(
+        targetValue = if (open) skin.amberSoft else skin.codeBg,
+        animationSpec = tween(140),
+    )
+    val interaction = remember { MutableInteractionSource() }
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             Text(
@@ -699,11 +709,8 @@ private fun QuizCard(node: MdNode.Quiz, skin: Skin) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .background(
-                    if (open) skin.amberSoft else skin.codeBg,
-                    RoundedCornerShape(skin.radiusChoice),
-                )
-                .clickable { open = !open }
+                .background(answerBg, RoundedCornerShape(skin.radiusChoice))
+                .clickable(interactionSource = interaction, indication = null) { open = !open }
                 .padding(horizontal = 13.dp, vertical = 10.dp)
         ) {
             if (open) {

@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,11 +75,11 @@ private data class Entry(val item: PdfItem?, val doc: LessonRecord?) {
     /**
      * 列表上显示的名字。
      *
-     * 有文件就用文件名，不替换成讲义里的第一个大标题：资料页是用来找文件的，
-     * 认的是自己起的名字（`03_numpy.md`），不是标题里那句长句子。
+     * 有文件就显示文件夹内的相对路径，同名文件分得清；不替换成讲义里的第一个大标题。
      */
     val title: String
-        get() = item?.name?.takeIf { it.isNotBlank() }
+        get() = item?.relPath?.takeIf { it.isNotBlank() }
+            ?: item?.name?.takeIf { it.isNotBlank() }
             ?: doc?.headline?.takeIf { it.isNotBlank() }
             ?: "未命名"
 
@@ -132,9 +134,12 @@ fun LibraryScreen(
         Text("资料", fontSize = skin.fs(20f), fontWeight = FontWeight.Bold, color = skin.text)
         Spacer(Modifier.height(12.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             ActionLabel(
-                label = if (busy) "读取中…" else "收文件",
+                label = if (busy) "读取中…" else "选择文件",
                 primary = true,
                 enabled = !busy,
             ) { filePicker.launch(arrayOf("*/*")) }
@@ -143,13 +148,21 @@ fun LibraryScreen(
                 primary = false,
                 enabled = !busy,
             ) { folderPicker.launch(null) }
+            if (library.picked) {
+                ActionLabel(
+                    label = if (busy) "扫描中…" else "重新扫描",
+                    primary = false,
+                    enabled = !busy,
+                    onClick = onRescan,
+                )
+            }
         }
 
         Spacer(Modifier.height(10.dp))
 
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (library.picked) {
-                item { FolderRow(library = library, count = entries.count { it.item != null }, busy = busy, onRescan = onRescan) }
+                item { FolderRow(library = library, count = entries.count { it.item != null }, busy = busy) }
             }
 
             items(entries, key = { it.doc?.id ?: it.item?.uri.orEmpty() }) { entry ->
@@ -230,7 +243,7 @@ fun LibraryScreen(
     removeAsk?.let { item ->
         ConfirmDialog(
             title = "不再列在资料里",
-            message = "《${item.name}》只是从列表里移走，磁盘上的文件不动。换文件夹或重新收一次就能找回来。",
+            message = "《${item.name}》只是从列表里移走，磁盘上的文件不动。换文件夹或重新选一次就能找回来。",
             confirmText = "移走",
             onConfirm = {
                 removeAsk = null
@@ -298,7 +311,7 @@ private fun EmptyLibrary(picked: Boolean) {
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            if (picked) "这个文件夹里没有 md / txt / tex。" else "收一份 md，或者选一个课件文件夹",
+            if (picked) "这个文件夹里没有 md / txt / tex。" else "选一份 md，或者选一个课件文件夹",
             fontSize = skin.fs(11.5f),
             color = skin.sub,
         )
@@ -306,7 +319,7 @@ private fun EmptyLibrary(picked: Boolean) {
 }
 
 @Composable
-private fun FolderRow(library: PdfLibrary, count: Int, busy: Boolean, onRescan: () -> Unit) {
+private fun FolderRow(library: PdfLibrary, count: Int, busy: Boolean) {
     val skin = LocalSkin.current
     Row(
         Modifier
@@ -331,15 +344,9 @@ private fun FolderRow(library: PdfLibrary, count: Int, busy: Boolean, onRescan: 
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            when {
-                busy -> "扫描中…"
-                else -> "$count 个 · 重扫"
-            },
+            if (busy) "扫描中…" else "$count 个",
             fontSize = skin.fs(11f),
-            color = if (busy) skin.sub else skin.accentDeep,
-            modifier = Modifier
-                .clickable(enabled = !busy, onClick = onRescan)
-                .padding(vertical = 4.dp, horizontal = 2.dp),
+            color = skin.sub,
         )
     }
 }
@@ -613,7 +620,7 @@ private fun ActionLabel(label: String, primary: Boolean, enabled: Boolean, onCli
     val skin = LocalSkin.current
     Text(
         label,
-        fontSize = if (primary) skin.smallSize else skin.fs(11.5f),
+        fontSize = skin.smallSize,
         color = when {
             primary && enabled -> skin.onAccent
             !enabled -> skin.sub
@@ -626,7 +633,7 @@ private fun ActionLabel(label: String, primary: Boolean, enabled: Boolean, onCli
                 RoundedCornerShape(100.dp),
             )
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = if (primary) 18.dp else 12.dp, vertical = if (primary) 9.dp else 6.dp),
+            .padding(horizontal = 18.dp, vertical = 9.dp),
     )
 }
 

@@ -31,6 +31,7 @@ import com.voyarina.caliedu.data.PdfLibrary
 import com.voyarina.caliedu.data.PdfText
 import com.voyarina.caliedu.data.Review
 import com.voyarina.caliedu.data.PdfScanner
+import com.voyarina.caliedu.data.RecentLimit
 import com.voyarina.caliedu.data.SUPPORTED_HINT
 import com.voyarina.caliedu.data.LlmSettings
 import com.voyarina.caliedu.data.SettingsStore
@@ -55,6 +56,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -171,6 +173,8 @@ data class UiState(
     val readingBar: Boolean = false,
     /** 记录页顶部那张汇总卡（几门课、答对几题）要不要显示。 */
     val statsStrip: Boolean = true,
+    /** 首页「最近」按条数或按时间二选一，存的是 RecentLimit 的 key。 */
+    val recentRule: String = RecentLimit.DEFAULT,
     /** 这一份讲义按什么标记分节；做题课用不上，恒为 auto。 */
     val mark: String = MdLesson.MARK_AUTO,
     val toast: String? = null,
@@ -287,7 +291,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             store.statsFlow.collect { saved -> state = state.copy(statsStrip = saved) }
         }
         viewModelScope.launch {
+            store.recentRuleFlow.collect { saved -> state = state.copy(recentRule = saved) }
+        }
+        viewModelScope.launch {
             store.libraryFlow.collect { saved -> state = state.copy(library = saved) }
+        }
+        // 每次进程启动都重扫一次：文件夹里新加的讲义不用手动点「重新扫描」。
+        // 授权失效时保留上次扫到的列表，不在启动瞬间弹错误。
+        viewModelScope.launch {
+            val saved = store.libraryFlow.first()
+            if (!saved.picked) return@launch
+            val scanned = withContext(Dispatchers.IO) {
+                runCatching { PdfScanner.scan(getApplication(), Uri.parse(saved.treeUri)) }.getOrNull()
+            } ?: return@launch
+            val library = scanned.copy(
+                extraItems = saved.extraItems,
+                hidden = saved.hidden,
+            )
+            store.saveLibrary(library)
+            state = state.copy(library = library)
         }
         viewModelScope.launch {
             broker.pending.collect { pending -> state = state.copy(relay = pending) }
@@ -326,6 +348,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setStatsStrip(on: Boolean) {
         state = state.copy(statsStrip = on)
         viewModelScope.launch { store.saveStats(on) }
+    }
+
+    fun setRecentRule(key: String) {
+        val rule = RecentLimit.of(key).key
+        state = state.copy(recentRule = rule)
+        viewModelScope.launch { store.saveRecentRule(rule) }
     }
 
     /** 设置页改成边改边存，所以这里不跳页面。 */
@@ -1004,6 +1032,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 题干当步骤名时只折空白，不截字：目录和顶栏的省略号负责显示，数据本身要完整。 */
+    private fun stepTitle(text: String): String =
+        text.replace(Regex("\\s+"), " ").trim().ifBlank { "自测" }
+
     private fun quizPlan(item: PdfItem, raw: String, items: List<QuizItem>, name: String): LessonPlan {
         val track = TrackDetector.detect(raw)
         return LessonPlan(
@@ -1015,7 +1047,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             steps = items.mapIndexed { index, item ->
                 StepBrief(
                     n = index + 1,
-                    title = item.prompt.take(24),
+                    title = stepTitle(item.prompt),
                     stage = "自测",
                     goal = "",
                     judgeKind = when (item.kind) {

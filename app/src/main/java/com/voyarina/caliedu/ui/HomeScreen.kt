@@ -63,6 +63,7 @@ import com.voyarina.caliedu.core.Category
 import com.voyarina.caliedu.core.Track
 import com.voyarina.caliedu.core.TrackDetector
 import com.voyarina.caliedu.data.LessonRecord
+import com.voyarina.caliedu.data.RecentLimit
 import com.voyarina.caliedu.data.Review
 import com.voyarina.caliedu.data.Stats
 
@@ -82,10 +83,17 @@ fun HomeScreen(
     val clipboard = LocalClipboardManager.current
 
     // 连续天数与「该复习几条」都随日期变，只按记录缓存会跨天不刷新。
-    val dayBucket = System.currentTimeMillis() / 86_400_000L
+    val now = System.currentTimeMillis()
+    val dayBucket = now / 86_400_000L
+    val hourBucket = now / 3_600_000L
     val stats = remember(state.records, dayBucket) { Stats.of(state.records) }
-    val recent = remember(state.records) {
-        state.records.filter { it.total > 0 }.sortedByDescending { it.updatedAt }.take(3)
+    val recent = remember(state.records, state.recentRule, hourBucket) {
+        val rule = RecentLimit.of(state.recentRule)
+        val cutoff = if (rule.hours > 0) now - rule.hours * 3_600_000L else Long.MIN_VALUE
+        state.records
+            .filter { it.total > 0 && it.updatedAt >= cutoff }
+            .sortedByDescending { it.updatedAt }
+            .take(if (rule.count > 0) rule.count else Int.MAX_VALUE)
     }
     val mistakeCount = remember(state.records) { state.records.sumOf { r -> r.mistakes.count { !it.fixed } } }
     val dueCount = remember(state.records) { Review.dueCount(state.records) }
@@ -267,8 +275,8 @@ fun HomeScreen(
         }
 
         // 正在打字时把下面整块收起来：输入框接管屏幕，少一半干扰。
-        AnimatedVisibility(visible = !focused) {
-            Column {
+        AnimatedVisibility(visible = !focused, modifier = Modifier.weight(1f)) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(

@@ -22,6 +22,8 @@ data class PdfItem(
     val uri: String = "",
     val size: Long = 0L,
     val modified: Long = 0L,
+    /** 在所选文件夹内的相对路径；单独挑进来的文件留空，界面退回显示文件名。 */
+    val relPath: String = "",
 ) {
     /** PDF 只能打开看（Android 上没有可靠的文字层抽取）；纯文本这类能直接拿来出题。 */
     val isText: Boolean get() = TEXT_SUFFIXES.any { name.endsWith(it, ignoreCase = true) }
@@ -96,6 +98,8 @@ data class PdfLibrary(
  */
 object PdfScanner {
 
+    private fun join(prefix: String, name: String): String = if (prefix.isEmpty()) name else "$prefix/$name"
+
     private const val MAX_DEPTH = 6
     private const val MAX_FILES = 1000
 
@@ -119,7 +123,7 @@ object PdfScanner {
         }.getOrNull().orEmpty()
 
         val items = mutableListOf<PdfItem>()
-        walk(resolver, tree, rootId, 0, items)
+        walk(resolver, tree, rootId, 0, "", items)
 
         return PdfLibrary(
             treeUri = tree.toString(),
@@ -134,6 +138,7 @@ object PdfScanner {
         tree: Uri,
         documentId: String,
         depth: Int,
+        prefix: String,
         out: MutableList<PdfItem>,
     ) {
         if (depth > MAX_DEPTH || out.size >= MAX_FILES) return
@@ -151,7 +156,7 @@ object PdfScanner {
                     when {
                         // 有些提供方把目录的 mime 报成 application/octet-stream，退一步看有没有扩展名
                         mime == DocumentsContract.Document.MIME_TYPE_DIR ->
-                            walk(resolver, tree, id, depth + 1, out)
+                            walk(resolver, tree, id, depth + 1, join(prefix, name), out)
 
                         (PDF_ENABLED && (mime == "application/pdf" || name.endsWith(".pdf", ignoreCase = true))) ||
                             PdfItem.TEXT_SUFFIXES.any { name.endsWith(it, ignoreCase = true) } ->
@@ -160,6 +165,7 @@ object PdfScanner {
                                 uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString(),
                                 size = size,
                                 modified = modified,
+                                relPath = join(prefix, name),
                             )
                     }
                 }

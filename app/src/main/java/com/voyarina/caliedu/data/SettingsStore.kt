@@ -89,6 +89,30 @@ object TextScale {
     fun label(scale: Float): String = "${percent(scale)}%"
 }
 
+/**
+ * 首页「最近」的档位：按条数或按时间，二选一。
+ * 条数档的 hours 为 0，时间档的 count 为 0，筛选时只认非零的那个。
+ */
+object RecentLimit {
+    data class Option(val key: String, val label: String, val count: Int = 0, val hours: Int = 0)
+
+    val OPTIONS = listOf(
+        Option("count3", "3 条", count = 3),
+        Option("count5", "5 条", count = 5),
+        Option("count10", "10 条", count = 10),
+        Option("count20", "20 条", count = 20),
+        Option("time24", "24 小时", hours = 24),
+        Option("time48", "48 小时", hours = 48),
+        Option("time168", "7 天", hours = 168),
+    )
+
+    const val DEFAULT = "count3"
+
+    fun of(key: String?): Option = OPTIONS.firstOrNull { it.key == key } ?: OPTIONS.first()
+
+    fun label(key: String?): String = of(key).label
+}
+
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
 class SettingsStore(private val context: Context) {
@@ -105,6 +129,7 @@ class SettingsStore(private val context: Context) {
     private val keyLibrary = stringPreferencesKey("pdf_library")
     private val keyReadingBar = booleanPreferencesKey("reading_toggle_bar")
     private val keyStats = booleanPreferencesKey("records_stats")
+    private val keyRecentRule = stringPreferencesKey("recent_rule")
 
     /** 解一次密要进 Keystore，而 DataStore 每次改风格/字号都会重新发一遍，缓存住省这趟。 */
     private var sealed: String? = null
@@ -139,6 +164,9 @@ class SettingsStore(private val context: Context) {
     val readingBarFlow: Flow<Boolean> = context.dataStore.data.map { p -> p[keyReadingBar] ?: false }
 
     val statsFlow: Flow<Boolean> = context.dataStore.data.map { p -> p[keyStats] ?: true }
+
+    val recentRuleFlow: Flow<String> =
+        context.dataStore.data.map { p -> RecentLimit.of(p[keyRecentRule]).key }
 
     val libraryFlow: Flow<PdfLibrary> = context.dataStore.data.map { p ->
         val raw = p[keyLibrary]
@@ -182,6 +210,11 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveStats(on: Boolean) {
         context.dataStore.edit { p -> p[keyStats] = on }
+    }
+
+    suspend fun saveRecentRule(key: String) {
+        val rule = RecentLimit.of(key).key
+        context.dataStore.edit { p -> p[keyRecentRule] = rule }
     }
 
     suspend fun saveLibrary(library: PdfLibrary) {

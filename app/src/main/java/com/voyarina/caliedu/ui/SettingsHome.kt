@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,7 +22,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Key
@@ -33,19 +36,31 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.voyarina.caliedu.UiState
 import com.voyarina.caliedu.data.ChannelMode
+import com.voyarina.caliedu.data.RecentLimit
 import com.voyarina.caliedu.data.TextScale
 import com.voyarina.caliedu.data.ThemeMode
 
@@ -58,6 +73,7 @@ fun SettingsHome(
     onScaleCommit: () -> Unit,
     onReadingBar: (Boolean) -> Unit,
     onStats: (Boolean) -> Unit,
+    onRecentRule: (String) -> Unit,
 ) {
     val skin = LocalSkin.current
     // 版本号从安装包读，不认 BuildConfig：包名改过一次，编译期常量会跟着变。
@@ -108,6 +124,8 @@ fun SettingsHome(
                 checked = state.statsStrip,
                 onToggle = onStats,
             )
+            Spacer(Modifier.height(8.dp))
+            RecentRuleRow(rule = state.recentRule, onPick = onRecentRule)
 
             Spacer(Modifier.height(20.dp))
             Group("模型")
@@ -223,6 +241,96 @@ private fun ToggleRow(
                 uncheckedTrackColor = skin.codeBg,
             ),
         )
+    }
+}
+
+@Composable
+private fun RecentRuleRow(rule: String, onPick: (String) -> Unit) {
+    val skin = LocalSkin.current
+    var open by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(skin.radiusCard)
+    val current = RecentLimit.of(rule)
+    val density = LocalDensity.current
+    // 锚点取整行右端：菜单右边缘贴着下箭头，左向展开；纵向固定在下方，不让它翻到上面。
+    val position = remember(density) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                val gap = with(density) { 4.dp.roundToPx() }
+                val margin = with(density) { 12.dp.roundToPx() }
+                val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+                val x = (anchorBounds.right - popupContentSize.width).coerceIn(0, maxX)
+                val below = anchorBounds.bottom + gap
+                val y = if (below + popupContentSize.height <= windowSize.height - margin) {
+                    below
+                } else {
+                    (windowSize.height - popupContentSize.height - margin).coerceAtLeast(anchorBounds.bottom)
+                }
+                return IntOffset(x, y)
+            }
+        }
+    }
+    Box {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(skin.surface, shape)
+                .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+                .clickable(role = Role.Button) { open = !open }
+                .padding(horizontal = 15.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.History, contentDescription = null, tint = skin.accent, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(13.dp))
+            Text("最近", fontSize = skin.bodySize, color = skin.text, modifier = Modifier.weight(1f))
+            Text(current.label, fontSize = skin.fs(12.5f), color = skin.sub)
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                Icons.Rounded.ExpandMore,
+                contentDescription = if (open) "收起" else "选择显示范围",
+                tint = skin.sub,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        if (open) {
+            Popup(
+                onDismissRequest = { open = false },
+                popupPositionProvider = position,
+                properties = PopupProperties(focusable = true),
+            ) {
+                Column(
+                    Modifier
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState())
+                        .background(skin.surface, shape)
+                        .border(0.5.dp, skin.line, shape)
+                        .padding(vertical = 2.dp),
+                ) {
+                    RecentLimit.OPTIONS.forEach { option ->
+                        val selected = option.key == current.key
+                        Row(
+                            Modifier
+                                .clickable {
+                                    open = false
+                                    if (!selected) onPick(option.key)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                option.label,
+                                fontSize = skin.fs(11.5f),
+                                color = if (selected) skin.accentDeep else skin.text,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

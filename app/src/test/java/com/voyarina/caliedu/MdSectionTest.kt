@@ -110,6 +110,19 @@ class MdSectionTest {
     }
 
     @Test
+    fun longSectionTitleIsKeptWhole() {
+        val long = "这是一个特别长的小节标题，用来验证后面的关键字不会被截掉"
+        val raw = "# 讲义\n\n## $long\n\n正文写够长度写够长度写够长度写够长度。\n"
+        assertEquals(long, MdLesson.parse(raw, "讲义").plan.steps[0].title)
+    }
+
+    @Test
+    fun quoteTitleKeepsUnderscores() {
+        val raw = "# 讲义\n\n导语写够长度写够长度写够长度写够长度。\n\n> **numpy_数组与_matrix**\n\n正文写够长度写够长度写够长度写够长度。\n"
+        assertEquals("numpy_数组与_matrix", MdLesson.parse(raw, "讲义", ">").plan.steps[0].title)
+    }
+
+    @Test
     fun markLabelsAreReadable() {
         assertEquals("自动", MdLesson.labelOf(MdLesson.MARK_AUTO))
         assertEquals("##", MdLesson.labelOf("2"))

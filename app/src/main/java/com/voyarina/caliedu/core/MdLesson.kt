@@ -277,7 +277,8 @@ object MdLesson {
                 continue
             }
             flush()
-            title = head.replace(Regex("[*`_]"), "").trim().ifBlank { "第 ${out.size + 1} 节" }
+            // 只摘掉成对的强调标记：原来的 [*`_] 会把标题里正常的下划线、星号一起删掉。
+            title = head.replace(Regex("\\*\\*|__|`"), "").trim().ifBlank { "第 ${out.size + 1} 节" }
             body = run.toMutableList()
             body.removeAt(headAt)
             if (pending.isNotEmpty()) {
@@ -293,7 +294,7 @@ object MdLesson {
         val steps = sections.mapIndexed { index, (name, body) ->
             StepBrief(
                 n = index + 1,
-                title = name.take(28),
+                title = name.replace(Regex("\\s+"), " ").trim(),
                 stage = "讲义",
                 goal = lead(body),
                 judgeKind = "none",

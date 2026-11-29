@@ -169,12 +169,13 @@ D. 分点论述 ——「论述……的三点原因」
 "tags":["分类标签1","分类标签2"],
 "knowledge":["知识点1","知识点2"],
 "steps":[
-{"n":1,"title":"第一步的名字，不超过 12 个字，不要写成疑问句","stage":"$first","goal":"$goalHint","judgeKind":"choice"},
+{"n":1,"title":"第一步的名字，写全这一步的对象和动作，不要写成疑问句","stage":"$first","goal":"$goalHint","judgeKind":"choice"},
 {"n":2,"title":"第二步的名字","stage":"$second","goal":"……","judgeKind":"short"}
 ],
 "needsRun":false}
 
 steps 是数组，$countRule，不要只写一项也不要为了凑数硬拆。
+title 要完整保留这一步的关键信息，不要为了凑短删掉对象、条件或单位。
 tags 用来给记录页筛选。第一个元素必须原样照抄下面这份固定分类里的某一个，不要改写、不要新造：
   高等数学 / 线性代数 / 概率统计 / 离散数学 / C语言 / C++ / Python / Java / 数据结构 / 算法 / 机器学习 / 数据处理 / 其他
 第二个到第三个可以更细（每个 2~8 个字，如「数列」「分部积分」「链表」「动态规划」），也可以不写。
