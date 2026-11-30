@@ -29,6 +29,8 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -45,19 +47,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import com.voyarina.caliedu.UiState
 import com.voyarina.caliedu.data.ChannelMode
 import com.voyarina.caliedu.data.RecentLimit
@@ -250,30 +244,7 @@ private fun RecentRuleRow(rule: String, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(skin.radiusCard)
     val current = RecentLimit.of(rule)
-    val density = LocalDensity.current
-    // 锚点取整行右端：菜单右边缘贴着下箭头，左向展开；纵向固定在下方，不让它翻到上面。
-    val position = remember(density) {
-        object : PopupPositionProvider {
-            override fun calculatePosition(
-                anchorBounds: IntRect,
-                windowSize: IntSize,
-                layoutDirection: LayoutDirection,
-                popupContentSize: IntSize,
-            ): IntOffset {
-                val gap = with(density) { 4.dp.roundToPx() }
-                val margin = with(density) { 12.dp.roundToPx() }
-                val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
-                val x = (anchorBounds.right - popupContentSize.width).coerceIn(0, maxX)
-                val below = anchorBounds.bottom + gap
-                val y = if (below + popupContentSize.height <= windowSize.height - margin) {
-                    below
-                } else {
-                    (windowSize.height - popupContentSize.height - margin).coerceAtLeast(anchorBounds.bottom)
-                }
-                return IntOffset(x, y)
-            }
-        }
-    }
+    // 锚点放在行尾的小 Box 上：原生菜单贴着箭头右边缘、向左展开，不再横跨整行。
     Box {
         Row(
             Modifier
@@ -289,44 +260,33 @@ private fun RecentRuleRow(rule: String, onPick: (String) -> Unit) {
             Text("最近", fontSize = skin.bodySize, color = skin.text, modifier = Modifier.weight(1f))
             Text(current.label, fontSize = skin.fs(12.5f), color = skin.sub)
             Spacer(Modifier.width(4.dp))
-            Icon(
-                Icons.Rounded.ExpandMore,
-                contentDescription = if (open) "收起" else "选择显示范围",
-                tint = skin.sub,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        if (open) {
-            Popup(
-                onDismissRequest = { open = false },
-                popupPositionProvider = position,
-                properties = PopupProperties(focusable = true),
-            ) {
-                Column(
-                    Modifier
-                        .heightIn(max = 280.dp)
-                        .verticalScroll(rememberScrollState())
-                        .background(skin.surface, shape)
-                        .border(0.5.dp, skin.line, shape)
-                        .padding(vertical = 2.dp),
+            Box {
+                Icon(
+                    Icons.Rounded.ExpandMore,
+                    contentDescription = if (open) "收起" else "选择显示范围",
+                    tint = skin.sub,
+                    modifier = Modifier.size(18.dp),
+                )
+                DropdownMenu(
+                    expanded = open,
+                    onDismissRequest = { open = false },
+                    modifier = Modifier.heightIn(max = 280.dp),
                 ) {
                     RecentLimit.OPTIONS.forEach { option ->
                         val selected = option.key == current.key
-                        Row(
-                            Modifier
-                                .clickable {
-                                    open = false
-                                    if (!selected) onPick(option.key)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                option.label,
-                                fontSize = skin.fs(11.5f),
-                                color = if (selected) skin.accentDeep else skin.text,
-                            )
-                        }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    option.label,
+                                    fontSize = skin.smallSize,
+                                    color = if (selected) skin.accentDeep else skin.text,
+                                )
+                            },
+                            onClick = {
+                                open = false
+                                if (!selected) onPick(option.key)
+                            },
+                        )
                     }
                 }
             }
