@@ -22,7 +22,7 @@ data class PdfItem(
     val uri: String = "",
     val size: Long = 0L,
     val modified: Long = 0L,
-    /** 在所选文件夹内的相对路径；单独挑进来的文件留空，界面退回显示文件名。 */
+    /** 在所选文件夹内的相对路径；单独挑进来的文件留空。 */
     val relPath: String = "",
 ) {
     /** PDF 只能打开看（Android 上没有可靠的文字层抽取）；纯文本这类能直接拿来出题。 */
@@ -34,16 +34,6 @@ data class PdfItem(
     val isMarkdown: Boolean get() = name.endsWith(".md", ignoreCase = true) || name.endsWith(".markdown", ignoreCase = true)
 
     val supported: Boolean get() = isText || (isPdf && PDF_ENABLED)
-
-    /** 资料页显示名：扫描进来的带文件夹名和相对路径，根目录文件也能看出归属。 */
-    fun displayPath(folder: String): String {
-        val rel = relPath.takeIf { it.isNotBlank() }
-        return when {
-            rel != null && folder.isNotBlank() -> "$folder/$rel"
-            rel != null -> rel
-            else -> name
-        }
-    }
 
     companion object {
         val TEXT_SUFFIXES = listOf(".md", ".markdown", ".txt", ".tex", ".text")
@@ -60,6 +50,8 @@ data class PdfItem(
 data class PdfLibrary(
     val treeUri: String = "",
     val folderName: String = "",
+    /** 从 SAF documentId 解析出的可读文件夹路径（含末尾分隔符）；拿不到时留空。 */
+    val folderPath: String = "",
     val scannedAt: Long = 0L,
     val items: List<PdfItem> = emptyList(),
     val extraItems: List<PdfItem> = emptyList(),
@@ -67,6 +59,10 @@ data class PdfLibrary(
     val hidden: List<String> = emptyList(),
 ) {
     val picked: Boolean get() = treeUri.isNotBlank()
+
+    /** 文件夹栏显示：优先完整路径；旧记录没有路径时退回文件夹名，也带上末尾分隔符。 */
+    val folderLabel: String
+        get() = folderPath.ifBlank { folderName.ifBlank { "已选文件夹" }.trimEnd('\\', '/') + "\\" }
 
     /** 列表里真正要显示的：扫描结果在前，单独挑的在后，同一个文件只留一条。 */
     val allItems: List<PdfItem> get() = (items + extraItems).distinctBy { it.uri }
@@ -110,6 +106,36 @@ object PdfScanner {
 
     private fun join(prefix: String, name: String): String = if (prefix.isEmpty()) name else "$prefix/$name"
 
+    /**
+     * SAF 只肯给末级文件名，但 documentId 里藏着路径：
+     * externalstorage provider 用 `home:Download/markdown` 或 `raw:/storage/emulated/0/Download/markdown`。
+     * 解析出来给文件夹栏显示完整位置；别的 provider 拿不到就返回空，界面退回文件夹名。
+     */
+    fun folderPathFromDocumentId(documentId: String?): String {
+        val id = documentId ?: return ""
+        val parts: List<String>
+        val prefix: String
+        when {
+            id.startsWith("home:") -> {
+                parts = id.substringAfter(':').split('/').filter { it.isNotBlank() }
+                prefix = "内部存储"
+            }
+            id.startsWith("raw:") -> {
+                val raw = id.substringAfter(':').trimStart('/').trimEnd('/')
+                if (raw.startsWith("storage/emulated/0/")) {
+                    parts = raw.removePrefix("storage/emulated/0/").split('/').filter { it.isNotBlank() }
+                    prefix = "内部存储"
+                } else {
+                    parts = raw.split('/').filter { it.isNotBlank() }
+                    prefix = ""
+                }
+            }
+            else -> return ""
+        }
+        if (parts.isEmpty()) return ""
+        return (if (prefix.isEmpty()) "\\" else "$prefix\\") + parts.joinToString("\\") + "\\"
+    }
+
     private const val MAX_DEPTH = 6
     private const val MAX_FILES = 1000
 
@@ -138,6 +164,7 @@ object PdfScanner {
         return PdfLibrary(
             treeUri = tree.toString(),
             folderName = folderName.ifBlank { "已选文件夹" },
+            folderPath = folderPathFromDocumentId(rootId),
             scannedAt = System.currentTimeMillis(),
             items = items.sortedBy { it.name.lowercase() },
         )

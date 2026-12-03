@@ -71,17 +71,12 @@ import java.util.Locale
  * 分成两块就会同一个东西出现两次，还各自带着不同的时间。
  * 这里合成一条：文件是本体，读到哪儿是它身上的进度。
  */
-private data class Entry(val item: PdfItem?, val doc: LessonRecord?, val folderName: String = "") {
-    /**
-     * 列表上显示的名字。
-     *
-     * 扫描进来的文件带上文件夹名做前缀，根目录文件也能看出它在哪个文件夹；
-     * 单独挑进来的文件没有文件夹，退回文件名。
-     */
+private data class Entry(val item: PdfItem?, val doc: LessonRecord?) {
+    /** 列表上显示文件名；文件夹位置放在顶部那一栏，不重复挂在每条文件上。 */
     val title: String
-        get() = item?.let { i ->
-            i.displayPath(folderName).takeIf { it.isNotBlank() }
-        } ?: doc?.headline?.takeIf { it.isNotBlank() } ?: "未命名"
+        get() = item?.name?.takeIf { it.isNotBlank() }
+            ?: doc?.headline?.takeIf { it.isNotBlank() }
+            ?: "未命名"
 
     /** 能不能出题：md 有问答，txt/tex 也能整篇拿去出题。 */
     val canQuiz: Boolean get() = item?.isText == true
@@ -280,7 +275,7 @@ private fun mergeEntries(library: PdfLibrary, docs: List<LessonRecord>): List<En
                 it.uri.isBlank() && it.headline.equals(item.name.substringBeforeLast('.'), ignoreCase = true)
             }
         doc?.let { used += it.id }
-        Entry(item, doc, library.folderName)
+        Entry(item, doc)
     }
     val orphans = docs.filterNot { it.id in used }.map { Entry(null, it) }
     return (fromFiles + orphans).sortedWith(
@@ -335,7 +330,7 @@ private fun FolderRow(library: PdfLibrary, count: Int, busy: Boolean) {
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            library.folderName,
+            library.folderLabel,
             fontSize = skin.fs(11.5f),
             color = skin.sub,
             maxLines = 1,

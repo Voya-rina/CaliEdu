@@ -3,6 +3,7 @@ package com.voyarina.caliedu
 import com.voyarina.caliedu.data.PDF_ENABLED
 import com.voyarina.caliedu.data.PdfItem
 import com.voyarina.caliedu.data.PdfLibrary
+import com.voyarina.caliedu.data.PdfScanner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -105,16 +106,22 @@ class LibraryMergeTest {
     }
 
     @Test
-    fun displayPathCarriesFolderNameEvenForRootFiles() {
-        val root = item("03_numpy.md", "content://doc/a").copy(relPath = "03_numpy.md")
-        val nested = item("a.md", "content://doc/b").copy(relPath = "第2章/a.md")
-        assertEquals("课件夹/03_numpy.md", root.displayPath("课件夹"))
-        assertEquals("课件夹/第2章/a.md", nested.displayPath("课件夹"))
+    fun folderPathIsParsedFromSafDocumentId() {
+        assertEquals("内部存储\\Download\\markdown\\", PdfScanner.folderPathFromDocumentId("home:Download/markdown"))
+        assertEquals("内部存储\\Download\\markdown\\", PdfScanner.folderPathFromDocumentId("raw:/storage/emulated/0/Download/markdown"))
+        assertEquals("内部存储\\markdown\\", PdfScanner.folderPathFromDocumentId("home:markdown"))
+        assertEquals("", PdfScanner.folderPathFromDocumentId("msf:1234"))
+        assertEquals("", PdfScanner.folderPathFromDocumentId(null))
     }
 
     @Test
-    fun singleFileFallsBackToItsName() {
-        assertEquals("手选.md", item("手选.md").displayPath("课件夹"))
+    fun folderLabelFallsBackToFolderName() {
+        assertEquals("课件夹\\", PdfLibrary(folderName = "课件夹").folderLabel)
+        assertEquals("已选文件夹\\", PdfLibrary().folderLabel)
+        assertEquals(
+            "内部存储\\Download\\markdown\\",
+            PdfLibrary(folderName = "markdown", folderPath = "内部存储\\Download\\markdown\\").folderLabel,
+        )
     }
 
     private fun pdfLibraryWith(name: String) = PdfLibrary().plus(item(name))

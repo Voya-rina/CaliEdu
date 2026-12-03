@@ -142,7 +142,7 @@ fun TerminalScreen(onBack: () -> Unit) {
             )
         } else if (lines.isEmpty()) {
             Text(
-                "输入一行 Python，回车执行。变量会一直留着。",
+                "输入一行 Python，回车执行；变量会一直留着。暂不支持 input()。",
                 fontSize = skin.smallSize,
                 color = skin.sub,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),

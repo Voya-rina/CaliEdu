@@ -827,14 +827,6 @@ private fun QuizCard(node: MdNode.Quiz, skin: Skin) {
                     is AnswerPart.Code -> CodeBlock(part.lang, part.code, skin)
                 }
             }
-            Text(
-                "收起答案",
-                fontSize = skin.fs(11f),
-                color = skin.sub,
-                modifier = Modifier
-                    .clickable(interactionSource = interaction, indication = null) { open = false }
-                    .padding(vertical = 3.dp),
-            )
         }
     }
 }
