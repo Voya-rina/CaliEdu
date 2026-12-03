@@ -104,5 +104,18 @@ class LibraryMergeTest {
         assertFalse(PdfLibrary().hasAny)
     }
 
+    @Test
+    fun displayPathCarriesFolderNameEvenForRootFiles() {
+        val root = item("03_numpy.md", "content://doc/a").copy(relPath = "03_numpy.md")
+        val nested = item("a.md", "content://doc/b").copy(relPath = "第2章/a.md")
+        assertEquals("课件夹/03_numpy.md", root.displayPath("课件夹"))
+        assertEquals("课件夹/第2章/a.md", nested.displayPath("课件夹"))
+    }
+
+    @Test
+    fun singleFileFallsBackToItsName() {
+        assertEquals("手选.md", item("手选.md").displayPath("课件夹"))
+    }
+
     private fun pdfLibraryWith(name: String) = PdfLibrary().plus(item(name))
 }

@@ -35,6 +35,16 @@ data class PdfItem(
 
     val supported: Boolean get() = isText || (isPdf && PDF_ENABLED)
 
+    /** 资料页显示名：扫描进来的带文件夹名和相对路径，根目录文件也能看出归属。 */
+    fun displayPath(folder: String): String {
+        val rel = relPath.takeIf { it.isNotBlank() }
+        return when {
+            rel != null && folder.isNotBlank() -> "$folder/$rel"
+            rel != null -> rel
+            else -> name
+        }
+    }
+
     companion object {
         val TEXT_SUFFIXES = listOf(".md", ".markdown", ".txt", ".tex", ".text")
     }

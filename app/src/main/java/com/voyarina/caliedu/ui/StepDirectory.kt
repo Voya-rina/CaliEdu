@@ -72,6 +72,16 @@ fun StepDirectorySheet(
         },
     ) {
         Column(Modifier.padding(horizontal = 20.dp)) {
+            // 顶栏一行放不下长标题，完整名字放这里，想看全名时打开目录就能看到。
+            if (plan.title.isNotBlank()) {
+                Text(
+                    plan.title,
+                    fontSize = skin.bodySize,
+                    fontWeight = FontWeight.Medium,
+                    color = skin.text,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("目录", fontSize = skin.stepTitleSize * 0.9f, fontWeight = FontWeight.Bold, color = skin.text)
                 Spacer(Modifier.weight(1f))

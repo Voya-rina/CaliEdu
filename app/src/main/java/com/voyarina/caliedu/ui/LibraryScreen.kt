@@ -71,17 +71,17 @@ import java.util.Locale
  * 分成两块就会同一个东西出现两次，还各自带着不同的时间。
  * 这里合成一条：文件是本体，读到哪儿是它身上的进度。
  */
-private data class Entry(val item: PdfItem?, val doc: LessonRecord?) {
+private data class Entry(val item: PdfItem?, val doc: LessonRecord?, val folderName: String = "") {
     /**
      * 列表上显示的名字。
      *
-     * 有文件就显示文件夹内的相对路径，同名文件分得清；不替换成讲义里的第一个大标题。
+     * 扫描进来的文件带上文件夹名做前缀，根目录文件也能看出它在哪个文件夹；
+     * 单独挑进来的文件没有文件夹，退回文件名。
      */
     val title: String
-        get() = item?.relPath?.takeIf { it.isNotBlank() }
-            ?: item?.name?.takeIf { it.isNotBlank() }
-            ?: doc?.headline?.takeIf { it.isNotBlank() }
-            ?: "未命名"
+        get() = item?.let { i ->
+            i.displayPath(folderName).takeIf { it.isNotBlank() }
+        } ?: doc?.headline?.takeIf { it.isNotBlank() } ?: "未命名"
 
     /** 能不能出题：md 有问答，txt/tex 也能整篇拿去出题。 */
     val canQuiz: Boolean get() = item?.isText == true
@@ -280,7 +280,7 @@ private fun mergeEntries(library: PdfLibrary, docs: List<LessonRecord>): List<En
                 it.uri.isBlank() && it.headline.equals(item.name.substringBeforeLast('.'), ignoreCase = true)
             }
         doc?.let { used += it.id }
-        Entry(item, doc)
+        Entry(item, doc, library.folderName)
     }
     val orphans = docs.filterNot { it.id in used }.map { Entry(null, it) }
     return (fromFiles + orphans).sortedWith(

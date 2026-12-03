@@ -21,6 +21,7 @@ enum class UiStyle(val key: String, val label: String, val note: String) {
     PRINT("print", "md2pdf 版式", "白纸、蓝标、印刷行距"),
     APPLE("apple", "Apple", "分组底、留白、系统蓝"),
     MATERIAL("material", "Material You", "大圆角、色调层"),
+    MIUI("miui", "MIUI", "浅灰分组、系统蓝"),
     ;
 
     companion object {
@@ -30,7 +31,7 @@ enum class UiStyle(val key: String, val label: String, val note: String) {
 
 /**
  * 一套界面语言。正文字号、行距、代码配色取自 md2pdf 的 CSS，
- * 三种风格只在容器形状与色层上分叉。
+ * 四种风格只在容器形状与色层上分叉。
  *
  * [scale] 是用户拖出来的全局字号倍率。所有写死的字号都必须走 [fs]，
  * 否则调大字之后按钮上那几行小字会原地不动。
@@ -219,6 +220,52 @@ private val MaterialSkin = Skin(
 )
 
 /**
+ * MIUI：浅灰底 + 白卡 + 系统蓝，圆角比 Material 小、无描边，靠色层分组。
+ * 主色取 MIUI 默认主题蓝而不是小米品牌橙——跟系统控件的选中态一致。
+ */
+private val MiuiSkin = Skin(
+    style = UiStyle.MIUI,
+    bg = Color(0xFFF7F7F8),
+    surface = Color(0xFFFFFFFF),
+    text = Color(0xFF1A1A1C),
+    sub = Color(0xFF8A8A8F),
+    line = Color(0xFFE5E5E7),
+    accent = Color(0xFF2E6BE6),
+    accentDeep = Color(0xFF1A55C4),
+    accentSoft = Color(0xFFE8F0FE),
+    onAccent = Color(0xFFFFFFFF),
+    wrong = Color(0xFFE34D4D),
+    wrongSoft = Color(0xFFFFEFEF),
+    amber = Color(0xFFA96600),
+    amberSoft = Color(0xFFFFF6E6),
+    okSoft = Color(0xFFE7F7ED),
+    codeBg = Color(0xFFF4F5F7),
+    codeBorder = Color(0x00000000),
+    codePlain = Color(0xFF1A1A1C),
+    codeKw = Color(0xFF8B31C4),
+    codeStr = Color(0xFF0B7A4B),
+    codeNum = Color(0xFFA96600),
+    codeCmt = Color(0xFF8A8A8F),
+    codeFn = Color(0xFF0B6FA8),
+    radiusCard = 14.dp,
+    radiusBlock = 10.dp,
+    radiusChoice = 10.dp,
+    borderWidth = 0.dp,
+    bodySize = 15.5.sp,
+    bodyLine = 24.sp,
+    smallSize = 13.sp,
+    stepTitleSize = 21.sp,
+    heroSize = 28.sp,
+    stepTitleWeight = FontWeight.Medium,
+    justify = false,
+    sectionBar = false,
+    pillChoices = false,
+    filledCorrect = true,
+    chromeUppercase = false,
+    mono = FontFamily.Monospace,
+)
+
+/**
  * 暗色不是把亮色反相：纸感的那套夜里要变成"深色纸"，代码高亮得整体降饱和再提亮，
  * 否则紫色关键字在深底上会糊成一片。
  */
@@ -297,10 +344,36 @@ private val MaterialDark = MaterialSkin.copy(
     codeFn = Color(0xFFA8C7FA),
 )
 
+private val MiuiDark = MiuiSkin.copy(
+    bg = Color(0xFF121316),
+    surface = Color(0xFF1E1F22),
+    text = Color(0xFFF2F2F4),
+    sub = Color(0xFF9A9AA0),
+    line = Color(0xFF2E2F33),
+    accent = Color(0xFF6C9CFF),
+    accentDeep = Color(0xFFA8C7FF),
+    accentSoft = Color(0xFF1E2B45),
+    onAccent = Color(0xFF0B1220),
+    wrong = Color(0xFFFF6B6B),
+    wrongSoft = Color(0xFF3A1D1D),
+    amber = Color(0xFFFFC56B),
+    amberSoft = Color(0xFF33270D),
+    okSoft = Color(0xFF122C1D),
+    codeBg = Color(0xFF24252A),
+    codeBorder = Color(0xFF33353B),
+    codePlain = Color(0xFFECECF0),
+    codeKw = Color(0xFFC9A0FF),
+    codeStr = Color(0xFF7FD6A0),
+    codeNum = Color(0xFFF5C77E),
+    codeCmt = Color(0xFF8D8F96),
+    codeFn = Color(0xFF82C4F5),
+)
+
 fun skinOf(style: UiStyle, dark: Boolean = false): Skin = when (style) {
     UiStyle.PRINT -> if (dark) PrintDark else PrintSkin
     UiStyle.APPLE -> if (dark) AppleDark else AppleSkin
     UiStyle.MATERIAL -> if (dark) MaterialDark else MaterialSkin
+    UiStyle.MIUI -> if (dark) MiuiDark else MiuiSkin
 }
 
 val LocalSkin = staticCompositionLocalOf { PrintSkin }

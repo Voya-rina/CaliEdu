@@ -65,7 +65,7 @@ import kotlin.math.roundToInt
 import java.io.File
 import java.util.UUID
 
-enum class Screen { HOME, RECORDS, SETTINGS, STYLE, MODEL, LIBRARY, LESSON, PLAY, REVIEW }
+enum class Screen { HOME, RECORDS, SETTINGS, STYLE, MODEL, TERMINAL, LIBRARY, LESSON, PLAY, REVIEW }
 
 /** 从讲义出题的四种方式：遮罩在本地完成，其余三种都走模型。 */
 enum class QuizMode { MASK, CHOICE, FILL, VARIANT }
@@ -450,7 +450,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             true
         }
 
-        Screen.STYLE, Screen.MODEL -> {
+        Screen.STYLE, Screen.MODEL, Screen.TERMINAL -> {
             state = state.copy(screen = Screen.SETTINGS)
             true
         }

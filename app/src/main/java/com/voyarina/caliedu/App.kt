@@ -67,6 +67,7 @@ import com.voyarina.caliedu.ui.RecordsScreen
 import com.voyarina.caliedu.ui.RelayScreen
 import com.voyarina.caliedu.ui.ReviewScreen
 import com.voyarina.caliedu.ui.SettingsHome
+import com.voyarina.caliedu.ui.TerminalScreen
 import com.voyarina.caliedu.ui.StyleScreen
 import com.voyarina.caliedu.ui.UiStyle
 
@@ -181,6 +182,7 @@ fun CaliEduApp(
                             onReadingBar = vm::setReadingBar,
                             onStats = vm::setStatsStrip,
                             onRecentRule = vm::setRecentRule,
+                            onTerminal = { vm.go(Screen.TERMINAL) },
                         )
 
                         Screen.STYLE -> StyleScreen(
@@ -197,6 +199,8 @@ fun CaliEduApp(
                             onSave = vm::updateSettings,
                             onBack = { vm.back() },
                         )
+
+                        Screen.TERMINAL -> TerminalScreen(onBack = { vm.back() })
 
                         Screen.LIBRARY -> LibraryScreen(
                             library = state.library,
@@ -306,7 +310,7 @@ fun CaliEduApp(
 /** 页面层级：同级淡入淡出，跨级左右滑。 */
 private fun depthOf(screen: Screen): Int = when (screen) {
     Screen.HOME, Screen.RECORDS, Screen.LIBRARY, Screen.SETTINGS -> 0
-    Screen.STYLE, Screen.MODEL, Screen.REVIEW -> 1
+    Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.REVIEW -> 1
     Screen.LESSON, Screen.PLAY -> 2
 }
 

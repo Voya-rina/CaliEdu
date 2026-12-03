@@ -1,8 +1,10 @@
 package com.voyarina.caliedu
 
 import com.voyarina.caliedu.core.QaParser
+import com.voyarina.caliedu.ui.AnswerPart
 import com.voyarina.caliedu.ui.MdNode
 import com.voyarina.caliedu.ui.parseMarkdown
+import com.voyarina.caliedu.ui.splitAnswerParts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -209,6 +211,51 @@ class QaParserTest {
         assertTrue(quiz[0].answer.contains("新内存"))
     }
 
+    /** 引用块答案里内嵌的围栏代码要被切成真正的代码段，而不是错配的行内代码。 */
+    @Test
+    fun fencedCodeInsideAnswerBecomesCodePart() {
+        val qa = QaParser.split(
+            """
+            > **Q：** 怎么单独测这一层？
+            > **A：** 分开写之后可以只跑一小段。
+            > ```python
+            > data = load_data('a.data')
+            > print(data[:3])
+            > ```
+            > 三行就够。
+            """.trimIndent()
+        )
+        val parts = splitAnswerParts(qa!!.answer)
+        assertEquals(3, parts.size)
+        assertTrue(parts[0] is AnswerPart.Text)
+        val code = parts[1] as AnswerPart.Code
+        assertEquals("python", code.lang)
+        assertTrue(code.code.contains("print(data[:3])"))
+        assertFalse(code.code.contains("```"))
+        assertFalse((parts[2] as AnswerPart.Text).source.contains("```"))
+    }
+
+    /** 「A：一句」后面紧跟的独立代码块，原本会被拆到遮罩外，现在拼回答案。 */
+    @Test
+    fun codeBlockAfterAnswerStaysInsideQuiz() {
+        val nodes = parseMarkdown(
+            """
+            **Q：** 这一层怎么验证？
+            **A：** 单独跑这段。
+            ```python
+            print(1)
+            ```
+            """.trimIndent()
+        )
+        val quiz = nodes.filterIsInstance<MdNode.Quiz>()
+        assertEquals(1, quiz.size)
+        assertTrue(nodes.none { it is MdNode.Code })
+        val parts = splitAnswerParts(quiz.single().answer)
+        assertEquals(2, parts.size)
+        assertEquals("python", (parts[1] as AnswerPart.Code).lang)
+        assertEquals("print(1)", parts[1].let { (it as AnswerPart.Code).code })
+    }
+
     /**
      * 拿真讲义跑一遍：这份样例通篇都是 `> **Q：** … / > **A：** …`。
      * 识别率掉下来的时候，这里是唯一能立刻发现的地方。
@@ -226,5 +273,9 @@ class QaParserTest {
 
         val quiz = parseMarkdown(raw).filterIsInstance<MdNode.Quiz>()
         assertEquals(pairs.size, quiz.size)
+        assertTrue(
+            "样例里答案内嵌的代码块没有被识别",
+            quiz.any { q -> splitAnswerParts(q.answer).any { it is AnswerPart.Code } },
+        )
     }
 }

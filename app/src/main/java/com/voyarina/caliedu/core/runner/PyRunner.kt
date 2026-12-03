@@ -87,6 +87,14 @@ object PyRunner {
             )
         }
 
+    /** 终端逐行执行：namespace 跨命令保留，单行表达式会回显结果。 */
+    suspend fun repl(context: Context, code: String, timeoutMs: Long = 12_000): RunResult =
+        call(context, "runner", "repl", code, timeoutMs = timeoutMs)
+
+    /** 终端清屏：只清会话里的变量，不动试跑。 */
+    suspend fun clearSession(context: Context): RunResult =
+        call(context, "runner", "clear", timeoutMs = 5_000)
+
     /**
      * 调我们自己写的 Python 工具函数（如 `pdf_text.extract`）。
      * 约定返回值是 `[ok, 文字]`：ok 为 True 时第二项是结果，否则是给人看的错误原因。

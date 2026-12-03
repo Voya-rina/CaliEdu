@@ -54,6 +54,12 @@ sealed class MdNode {
     data object Rule : MdNode()
 }
 
+/** 答案里的一段：普通文字，或一段围栏代码。 */
+internal sealed class AnswerPart {
+    data class Text(val source: String) : AnswerPart()
+    data class Code(val lang: String, val code: String) : AnswerPart()
+}
+
 private val tableRule = Regex("""^:?-{2,}:?$""")
 private val orderedLine = Regex("""^\d+[.)]\s+""")
 
@@ -192,16 +198,22 @@ private fun mergeQuiz(nodes: List<MdNode>): List<MdNode> {
         if (text != null) {
             val same = QaParser.splitAll(text)
             if (same.isNotEmpty()) {
-                same.forEach { out += MdNode.Quiz(it.question, it.answer) }
-                i++
+                // 紧跟着 A 的代码块通常还在回答它——例如「A：可以单独测这一层。」后直接贴代码。
+                // 只归给最后一组问答，前面几组的答案不能把后面的代码吞进去。
+                val (extra, after) = followingCode(nodes, i + 1)
+                same.forEachIndexed { index, qa ->
+                    out += MdNode.Quiz(qa.question, qa.answer + if (index == same.lastIndex) extra else "")
+                }
+                i = after
                 continue
             }
             val question = QaParser.questionOf(text)
             if (question != null && i + 1 < nodes.size) {
                 val answer = quizTextOf(nodes[i + 1])?.let { QaParser.answerOf(it) }
                 if (answer != null) {
-                    out += MdNode.Quiz(question, answer)
-                    i += 2
+                    val (extra, after) = followingCode(nodes, i + 2)
+                    out += MdNode.Quiz(question, answer + extra)
+                    i = after
                     continue
                 }
             }
@@ -209,6 +221,77 @@ private fun mergeQuiz(nodes: List<MdNode>): List<MdNode> {
         out += nodes[i]
         i++
     }
+    return out
+}
+
+/** 把紧跟着问答的连续代码块拼回答案文本，交给 [splitAnswerParts] 统一切成段。 */
+private fun followingCode(nodes: List<MdNode>, from: Int): Pair<String, Int> {
+    val out = StringBuilder()
+    var i = from
+    while (i < nodes.size && nodes[i] is MdNode.Code) {
+        val code = nodes[i] as MdNode.Code
+        out.append("\n```").append(code.lang).append('\n').append(code.code).append("\n```\n")
+        i++
+    }
+    return out.toString() to i
+}
+
+/**
+ * 把答案拆成文字段和围栏代码段。
+ *
+ * 之前整段答案交给 `inlineMarkdown`，它把每个反引号都当行内代码配对，
+ * ` ```python … ``` ` 于是变成几段错乱的行内代码：没高亮、没换行、没底色。
+ * 这里按围栏切开，代码段交给真正的 CodeBlock 渲染。
+ *
+ * 引用块里的答案已经被引号剥过，但兼容仍带 `>` 的写法；模型写出来的字面量 `\n` 也先还原。
+ */
+internal fun splitAnswerParts(raw: String): List<AnswerPart> {
+    val lines = repairNewlines(raw).replace("\r\n", "\n").lines()
+    val out = mutableListOf<AnswerPart>()
+    val text = StringBuilder()
+    val code = StringBuilder()
+    var marker: Char? = null
+    var lang = ""
+
+    fun flushText() {
+        val value = text.toString().trim()
+        if (value.isNotBlank()) out += AnswerPart.Text(value)
+        text.clear()
+    }
+
+    fun flushCode() {
+        out += AnswerPart.Code(lang, code.toString().trimEnd('\n', '\r'))
+        code.clear()
+        lang = ""
+        marker = null
+    }
+
+    lines.forEach { line ->
+        val t = stripQuote(line).trim()
+        if (marker == null) {
+            val open = t.length >= 3 && (t.startsWith("```") || t.startsWith("~~~"))
+            val rest = if (open) t.dropWhile { it == t.first() }.trim() else ""
+            if (open && (rest.isEmpty() || rest.none { it.isWhitespace() })) {
+                flushText()
+                marker = t.first()
+                lang = rest
+            } else {
+                text.append(line).append('\n')
+            }
+        } else if (t.length >= 3 && t.count { it == marker } >= 3 && t.all { it == marker || it.isWhitespace() }) {
+            flushCode()
+        } else {
+            code.append(stripQuote(line)).append('\n')
+        }
+    }
+    if (marker != null) flushCode()
+    flushText()
+    return out
+}
+
+private fun stripQuote(line: String): String {
+    var out = line.trimStart()
+    while (out.startsWith(">")) out = out.removePrefix(">").trimStart()
     return out
 }
 
@@ -688,6 +771,7 @@ private fun QuizCard(node: MdNode.Quiz, skin: Skin) {
         animationSpec = tween(140),
     )
     val interaction = remember { MutableInteractionSource() }
+    val parts = remember(node.answer) { splitAnswerParts(node.answer) }
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             Text(
@@ -706,23 +790,51 @@ private fun QuizCard(node: MdNode.Quiz, skin: Skin) {
             )
         }
         Spacer(Modifier.height(7.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(answerBg, RoundedCornerShape(skin.radiusChoice))
-                .clickable(interactionSource = interaction, indication = null) { open = !open }
-                .padding(horizontal = 13.dp, vertical = 10.dp)
-        ) {
-            if (open) {
-                Text(
-                    text = inlineMarkdown(node.answer, skin),
-                    fontSize = skin.bodySize * 0.97f,
-                    lineHeight = skin.bodyLine,
-                    color = skin.text,
-                )
-            } else {
+        if (!open) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(answerBg, RoundedCornerShape(skin.radiusChoice))
+                    .clickable(interactionSource = interaction, indication = null) { open = true }
+                    .padding(horizontal = 13.dp, vertical = 10.dp)
+            ) {
                 Text("答案已遮住 · 点一下对照", fontSize = skin.fs(11.5f), color = skin.sub)
             }
+            return@Column
+        }
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            parts.forEach { part ->
+                when (part) {
+                    is AnswerPart.Text -> Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(answerBg, RoundedCornerShape(skin.radiusChoice))
+                            // 点文字收起；代码段不套这个点击区，否则点代码会误收起。
+                            .clickable(interactionSource = interaction, indication = null) { open = false }
+                            .padding(horizontal = 13.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = inlineMarkdown(part.source, skin),
+                            fontSize = skin.bodySize * 0.97f,
+                            lineHeight = skin.bodyLine,
+                            color = skin.text,
+                        )
+                    }
+
+                    is AnswerPart.Code -> CodeBlock(part.lang, part.code, skin)
+                }
+            }
+            Text(
+                "收起答案",
+                fontSize = skin.fs(11f),
+                color = skin.sub,
+                modifier = Modifier
+                    .clickable(interactionSource = interaction, indication = null) { open = false }
+                    .padding(vertical = 3.dp),
+            )
         }
     }
 }

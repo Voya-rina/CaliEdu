@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -63,6 +64,7 @@ fun SettingsHome(
     state: UiState,
     onStyle: () -> Unit,
     onModel: () -> Unit,
+    onTerminal: () -> Unit,
     onScale: (Float) -> Unit,
     onScaleCommit: () -> Unit,
     onReadingBar: (Boolean) -> Unit,
@@ -134,6 +136,13 @@ fun SettingsHome(
                 },
                 accent = state.settings.canTalk,
                 onClick = onModel,
+            )
+            Spacer(Modifier.height(8.dp))
+            SettingRow(
+                icon = Icons.Rounded.Terminal,
+                title = "打开终端",
+                trailing = "Python",
+                onClick = onTerminal,
             )
 
             Spacer(Modifier.height(20.dp))

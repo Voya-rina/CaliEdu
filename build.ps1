@@ -161,6 +161,57 @@ function Get-VersionCode {
     return '?'
 }
 
+function Update-Version {
+    $file = Join-Path $Root 'app\build.gradle.kts'
+    if (-not (Test-Path -LiteralPath $file)) { return }
+
+    $currentCode = Get-VersionCode
+    $currentName = Get-VersionName
+    if ($currentCode -eq '?' -or $currentName -eq '?') {
+        Say '  [!] 读不到当前版本号，跳过更新。' 'Yellow'
+        return
+    }
+
+    Say ("  当前版本   {0}  ({1})" -f $currentName, $currentCode)
+    $answer = Read-Host '  更新版本号？[y/N]'
+    if ($answer -notmatch '^[yY]') { return }
+
+    $code = Read-Host ("  versionCode（回车 = {0}）" -f $currentCode)
+    if ([string]::IsNullOrWhiteSpace($code)) { $code = $currentCode }
+    $parsed = 0
+    if ($code -notmatch '^\d+$' -or -not [int]::TryParse($code, [ref]$parsed) -or $parsed -lt 1) {
+        Say '  [X] versionCode 只能是正整数，未改动。' 'Red'
+        return
+    }
+
+    $name = Read-Host ("  versionName（回车 = {0}）" -f $currentName)
+    if ([string]::IsNullOrWhiteSpace($name)) { $name = $currentName }
+    if ($name -match '["\\$]') {
+        Say '  [X] versionName 不能包含引号、反斜杠或 $，未改动。' 'Red'
+        return
+    }
+
+    $text = [System.IO.File]::ReadAllText($file)
+    $codePattern = '(?m)^(\s*versionCode\s*=\s*)\d+'
+    $namePattern = '(?m)^(\s*versionName\s*=\s*)"[^"]*"'
+    if ([regex]::Matches($text, $codePattern).Count -ne 1 -or [regex]::Matches($text, $namePattern).Count -ne 1) {
+        Say '  [X] 没找到唯一的一对版本号，未改动。' 'Red'
+        return
+    }
+
+    $updated = [regex]::Replace($text, $codePattern, ('${1}' + $code), 1)
+    $updated = [regex]::Replace($updated, $namePattern, ('${1}"' + $name + '"'), 1)
+    if ($updated -eq $text) {
+        Say '  版本没变化。'
+        return
+    }
+
+    $bytes = [System.IO.File]::ReadAllBytes($file)
+    $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+    [System.IO.File]::WriteAllText($file, $updated, (New-Object System.Text.UTF8Encoding($bom)))
+    Say ("  [ok] 版本已更新   {0}  ({1})" -f $name, $code) 'Green'
+}
+
 function Describe-Apk {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return '未编译' }
@@ -567,6 +618,10 @@ if ($cliInput) {
 
 Show-Header
 Show-Status
+
+# 第一次进入选择前问一句版本号；带参数启动的流程不打断。
+$auto = $PSBoundParameters.Count -gt 0 -or $cliChannel -or $NoPause -or $Fast -or $cliInput
+if (-not $auto) { Update-Version }
 
 # 没有命令行参数才问；问了就一次输入定死，不再追问
 while (-not $command) {
