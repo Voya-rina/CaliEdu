@@ -55,6 +55,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -151,8 +152,10 @@ fun LessonScreen(
     // 通读是一整条 LazyColumn：目录跳转要滚它，所以状态得放在这一层。
     val readingList = rememberLazyListState()
     // 首项是知识点那行，节号 = 首项 - 1。不读的时候这个值恒为 0，没人用。
-    val readingIndex = (readingList.firstVisibleItemIndex - 1)
-        .coerceIn(0, maxOf(0, plan.steps.lastIndex))
+    // derivedStateOf 把读取点收窄到「首项真的变了」：直接读的话滚动每一帧都会重组整个 LessonScreen。
+    val readingIndex by remember(plan.steps.size) {
+        derivedStateOf { (readingList.firstVisibleItemIndex - 1).coerceIn(0, maxOf(0, plan.steps.lastIndex)) }
+    }
 
     // 退出重进要接着上次读的地方。
     LaunchedEffect(state.recordId, state.reading) {

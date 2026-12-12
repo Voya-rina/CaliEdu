@@ -2,7 +2,9 @@ package com.voyarina.caliedu.llm
 
 import com.voyarina.caliedu.data.LlmSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -29,7 +31,12 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class ChatException(message: String) : IOException(message)
+open class ChatException(message: String) : IOException(message)
+
+/** 带状态码的失败。429 / 5xx 是「等一下就好了」，值得退避后重试。 */
+class ChatHttpException(val code: Int, val retryAfter: Long?, message: String) : ChatException(message) {
+    val retryable: Boolean get() = code == 429 || code in 500..599
+}
 
 /** SSE 的一行 → 增量。抽成纯函数，好在单测里钉住行为。 */
 internal object Sse {
@@ -71,12 +78,18 @@ interface ChatChannel {
  */
 class OpenAiChatClient(private val settings: LlmSettings) : ChatChannel {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(600, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .callTimeout(0, TimeUnit.SECONDS)
-        .build()
+    companion object {
+        // 全进程共享：连接池和 TLS 会话只有复用才省得到。
+        // 每次请求 new 一个的话，teachAll 一课六批就是六个连接池。
+        private val CLIENT = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(600, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val client = CLIENT
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -154,6 +167,9 @@ class OpenAiChatClient(private val settings: LlmSettings) : ChatChannel {
             .build()
         return withContext(Dispatchers.IO) {
             val call = client.newCall(request)
+            // 协程取消时打断阻塞读；正常读完也会触发一次，对已消费完的连接无害。
+            // 没有这句的话，关掉追问面板后 socket 要挂到服务端再吐一行或 600 秒超时。
+            currentCoroutineContext()[Job]?.invokeOnCompletion { runCatching { call.cancel() } }
             val response = try {
                 call.execute()
             } catch (e: IOException) {
@@ -188,7 +204,7 @@ class OpenAiChatClient(private val settings: LlmSettings) : ChatChannel {
             .addHeader("Content-Type", "application/json")
             .post(payload(system, user, jsonMode).toRequestBody("application/json".toMediaType()))
             .build()
-        val body = call(request)
+        val body = callWithRetry(request)
         val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
             ?: throw ChatException("接口返回的不是 JSON：${body.take(120)}")
         val choice = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
@@ -197,6 +213,23 @@ class OpenAiChatClient(private val settings: LlmSettings) : ChatChannel {
         val text = content?.takeIf { it.isNotBlank() } ?: reasoning
         return text?.takeIf { it.isNotBlank() }
             ?: throw ChatException("模型返回了空内容。思考型模型有时把结果放在 reasoning_content，可换个非思考模型再试。")
+    }
+
+    /**
+     * 429 / 5xx 最多重试两次：间隔先看 Retry-After（秒），没有就 1s、2s 退避。
+     * 只重试「等一下就好了」的失败；连接层错误不重试——超时重发容易把十分钟的等待翻倍。
+     */
+    private suspend fun callWithRetry(request: Request): String {
+        var attempt = 0
+        while (true) {
+            try {
+                return call(request)
+            } catch (e: ChatHttpException) {
+                attempt++
+                if (!e.retryable || attempt >= 3) throw e
+                delay(e.retryAfter ?: 1_000L * attempt)
+            }
+        }
     }
 
     private suspend fun call(request: Request): String = suspendCancellableCoroutine { cont ->
@@ -212,7 +245,13 @@ class OpenAiChatClient(private val settings: LlmSettings) : ChatChannel {
                 val text = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
                 if (!cont.isActive) return
                 if (!response.isSuccessful) {
-                    cont.resumeWithException(ChatException(httpMessage(response.code, text)))
+                    cont.resumeWithException(
+                        ChatHttpException(
+                            response.code,
+                            response.header("Retry-After")?.toLongOrNull(),
+                            httpMessage(response.code, text),
+                        )
+                    )
                     return
                 }
                 cont.resume(text)

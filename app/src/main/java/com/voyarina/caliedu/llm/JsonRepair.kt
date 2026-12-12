@@ -12,7 +12,7 @@ object JsonRepair {
     fun extract(raw: String): String? {
         val text = raw.trim().removePrefix("\uFEFF")
         val body = extractFence(text) ?: text
-        val candidate = balancedObject(body) ?: return null
+        val candidate = balanced(body) ?: return null
         return repairIllegalEscapes(candidate)
     }
 
@@ -25,9 +25,11 @@ object JsonRepair {
         return if (end < 0) text.substring(lineEnd + 1) else text.substring(lineEnd + 1, end)
     }
 
-    private fun balancedObject(text: String): String? {
-        val start = text.indexOf('{')
+    /** 顶层可能是对象也可能是数组；只找第一个 `[` 会把数组截成第一个元素，只找 `{` 又接不住裸数组。 */
+    private fun balanced(text: String): String? {
+        val start = text.indexOfFirst { it == '{' || it == '[' }
         if (start < 0) return null
+        val close = if (text[start] == '{') '}' else ']'
         var depth = 0
         var inString = false
         var escaped = false
@@ -42,10 +44,10 @@ object JsonRepair {
             } else {
                 when (c) {
                     '"' -> inString = true
-                    '{' -> depth++
-                    '}' -> {
+                    '{', '[' -> depth++
+                    '}', ']' -> {
                         depth--
-                        if (depth == 0) return text.substring(start, i + 1)
+                        if (depth == 0 && c == close) return text.substring(start, i + 1)
                     }
                 }
             }

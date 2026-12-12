@@ -247,9 +247,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 开放题批改单独一个句柄：它没有正文可取消，但必须能被打断、也必须能超时。 */
     private var gradeWork: Job? = null
     private var ticker: Job? = null
-    private val inflight = mutableSetOf<Int>()
+    /** 后台预取的下一步。记着 Job 才能在换课 / 取消时把没必要的网络请求掐掉，token 已经花的不算了。 */
+    private val inflight = mutableMapOf<Int, Job>()
     /** 正在补写的步号。单个 Int 挡不住「先点第 5 步再点第 8 步」。 */
-    private val filling = mutableSetOf<Int>()
+    private val filling = mutableMapOf<Int, Job>()
     /** 记录写满被淘汰时只提醒一次，否则每答一题弹一次。 */
     private var evictWarned = false
 
@@ -258,10 +259,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun switchLesson() {
         lessonSeq++
+        inflight.values.forEach { it.cancel() }
         inflight.clear()
+        filling.values.forEach { it.cancel() }
         filling.clear()
         gradeWork?.cancel()
         gradeWork = null
+        // 取消是异步生效的，先同步复位，别让下一课的 submit() 撞上残留的 grading。
+        state = state.copy(grading = false)
     }
 
     /** 从记录页点进来的课，退出就该回记录页；讲义回资料页；其余都回首页。 */
@@ -1395,9 +1400,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (state.contents.containsKey(brief.n) || state.offline) return
         // 用集合挡并发：只用一个 waitingStep 的话，先点第 5 步再点第 8 步，
         // 第 5 步写完会把 waitingStep 清成 -1，同一步就能被再点一次，白花一份 token。
-        if (!filling.add(brief.n)) return
+        if (filling.containsKey(brief.n)) return
         val seq = lessonSeq
-        viewModelScope.launch {
+        filling[brief.n] = viewModelScope.launch {
             state = state.copy(waitingStep = brief.n, error = null)
             try {
                 val settings = store.current()
@@ -1423,9 +1428,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 用户还没读完当前这一步，屏幕就被接力页盖住了。
         if (state.settings.mode != ChannelMode.DIRECT) return
         val brief = plan.steps.getOrNull(index) ?: return
-        if (state.contents.containsKey(brief.n) || !inflight.add(brief.n)) return
+        if (state.contents.containsKey(brief.n) || inflight.containsKey(brief.n)) return
         val seq = lessonSeq
-        viewModelScope.launch {
+        inflight[brief.n] = viewModelScope.launch {
             try {
                 val settings = store.current()
                 val content = generator.teach(settings, plan, brief, state.notes)
@@ -1466,20 +1471,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         gradeWork?.cancel()
         gradeWork = viewModelScope.launch {
             state = state.copy(grading = true)
-            // 读超时是 10 分钟。不设上限的话，一次挂死的批改会让「提交」一直灰着。
-            val grade = withTimeoutOrNull(GRADE_TIMEOUT_MS) {
-                runCatching { generator.grade(state.settings, brief, content.question, value) }.getOrNull()
-            }
-            // 这期间用户可能换了课、也可能翻到了别的步，结果不能再写回去。
-            if (seq != lessonSeq || state.progress.idx != stepAtSubmit) {
-                if (seq == lessonSeq) state = state.copy(grading = false)
-                return@launch
-            }
-            state = state.copy(grading = false)
-            if (grade?.verdict == Verdict.CORRECT) {
-                accept(value, grade.note.ifBlank { content.onCorrect })
-            } else {
-                reject(value, content, grade?.verdict ?: local, grade?.note)
+            try {
+                // 读超时是 10 分钟。不设上限的话，一次挂死的批改会让「提交」一直灰着。
+                val grade = withTimeoutOrNull(GRADE_TIMEOUT_MS) {
+                    try {
+                        generator.grade(state.settings, brief, content.question, value)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                // 这期间用户可能换了课、也可能翻到了别的步，结果不能再写回去。
+                if (seq != lessonSeq || state.progress.idx != stepAtSubmit) return@launch
+                if (grade?.verdict == Verdict.CORRECT) {
+                    accept(value, grade.note.ifBlank { content.onCorrect })
+                } else {
+                    reject(value, content, grade?.verdict ?: local, grade?.note)
+                }
+            } finally {
+                // 换课和取消都会把协程打断；不复位的话 submit() 的守卫会把提交永久锁死。
+                state = state.copy(grading = false)
             }
         }
     }
@@ -1671,9 +1683,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     acc.append(delta)
                     val now = System.currentTimeMillis()
                     // 每个 token 都刷一次 UI 会卡；攒到 70ms 再推一次。
+                    // 回调跑在 IO 线程，state 是 Compose snapshot，写回要回主线程。
                     if (now - lastPush > 70) {
                         lastPush = now
-                        state = state.copy(askPartial = acc.toString())
+                        viewModelScope.launch { state = state.copy(askPartial = acc.toString()) }
                     }
                 }
                 state = state.copy(
@@ -1995,26 +2008,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val plan = state.plan ?: return
         val id = state.recordId
         if (id.isBlank()) return
-        val existing = state.records.firstOrNull { it.id == id }
-        // 讲义重开时 finished 被清掉，只为了让正文直接露出来；「已读完」这个事实不能跟着丢。
-        val docFinished = state.isDoc && existing?.finished == true
-        val record = (existing ?: LessonRecord(id = id, createdAt = System.currentTimeMillis())).copy(
-            title = plan.title,
-            oneLine = plan.oneLine,
-            offline = state.offline,
-            updatedAt = System.currentTimeMillis(),
-            plan = plan,
-            contents = if (state.isDoc) emptyMap() else state.contents,
-            cursor = state.progress.idx,
-            solved = state.solved,
-            wrongs = state.wrongs,
-            finished = finished || docFinished,
-            mistakes = state.mistakes,
-            passed = state.passed.sorted(),
-            reading = state.reading,
-            readingAt = state.readingAt,
-        )
         viewModelScope.launch {
+            // state.records 可能落后于磁盘（读盘失败返回空表、60 条淘汰、刚删完还有未落盘的写）。
+            // 凭空造新记录会把 source / uri / mark 清成默认值，讲义原文就丢了，所以先回磁盘找。
+            val existing = state.records.firstOrNull { it.id == id }
+                ?: lessons.find(id)
+            // 讲义重开时 finished 被清掉，只为了让正文直接露出来；「已读完」这个事实不能跟着丢。
+            val docFinished = state.isDoc && existing?.finished == true
+            val record = (existing ?: LessonRecord(id = id, createdAt = System.currentTimeMillis())).copy(
+                title = plan.title,
+                oneLine = plan.oneLine,
+                offline = state.offline,
+                updatedAt = System.currentTimeMillis(),
+                plan = plan,
+                contents = if (state.isDoc) emptyMap() else state.contents,
+                cursor = state.progress.idx,
+                solved = state.solved,
+                wrongs = state.wrongs,
+                finished = finished || docFinished,
+                mistakes = state.mistakes,
+                passed = state.passed.sorted(),
+                reading = state.reading,
+                readingAt = state.readingAt,
+            )
             val evicted = lessons.save(record)
             reportStoreIssues(evicted)
             state = state.copy(
@@ -2095,6 +2111,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun cancel() {
         work?.cancel()
         gradeWork?.cancel()
+        state = state.copy(grading = false)
+        inflight.values.forEach { it.cancel() }
+        inflight.clear()
+        filling.values.forEach { it.cancel() }
+        filling.clear()
         broker.cancel()
         endLoading()
         // 在课里取消（写某一步时），要留一个「重试」出口；

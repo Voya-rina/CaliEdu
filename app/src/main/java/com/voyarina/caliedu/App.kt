@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -154,7 +155,8 @@ fun CaliEduApp(
 
                         Screen.RECORDS -> RecordsScreen(
                             // 讲义归资料页：记录是做题的地方，混着几十节只读内容会让统计和筛选失真。
-                            records = state.records.filterNot { it.isDoc },
+                            // remember 挡住重复计算：state.records 引用一变这里就重算，下游 6 个 remember 都盯着它。
+                            records = remember(state.records) { state.records.filterNot { it.isDoc } },
                             tab = state.recordsTab,
                             filter = state.recordsFilter,
                             showStats = state.statsStrip,
@@ -204,7 +206,7 @@ fun CaliEduApp(
 
                         Screen.LIBRARY -> LibraryScreen(
                             library = state.library,
-                            docs = state.records.filter { it.isDoc }.sortedByDescending { it.updatedAt },
+                            docs = remember(state.records) { state.records.filter { it.isDoc }.sortedByDescending { it.updatedAt } },
                             busy = state.libraryBusy,
                             onImport = vm::importFolder,
                             onAddFiles = vm::addFiles,

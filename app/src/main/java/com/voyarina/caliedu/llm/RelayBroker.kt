@@ -4,6 +4,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 手动接力的中转站。
@@ -31,15 +33,18 @@ class RelayBroker {
     private val _pending = MutableStateFlow<Pending?>(null)
     val pending: StateFlow<Pending?> = _pending.asStateFlow()
 
+    private val mutex = Mutex()
     private var gate: CompletableDeferred<String>? = null
     private var seq = 0L
 
-    suspend fun await(label: String, system: String, user: String, json: Boolean): String {
+    suspend fun await(label: String, system: String, user: String, json: Boolean): String = mutex.withLock {
+        // 排队而不是覆盖：先点第 5 步再点第 8 步，两个请求都会走到，
+        // 但同一时刻只有一个人在等粘贴，前一个不会被后一个顶成永久挂起。
         val deferred = CompletableDeferred<String>()
         gate = deferred
         _pending.value = Pending(++seq, label, system, user, json)
         try {
-            return deferred.await()
+            deferred.await()
         } finally {
             if (gate === deferred) {
                 gate = null
