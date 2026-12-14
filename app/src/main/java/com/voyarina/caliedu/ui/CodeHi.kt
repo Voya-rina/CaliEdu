@@ -9,9 +9,18 @@ import androidx.compose.ui.text.font.FontWeight
 
 /**
  * 六色高亮，配色照搬 md2pdf：关键字紫、字符串绿、数字棕、注释灰斜体、函数名蓝。
- * 只处理 Python 与 C 系（C / C++），其它语言按纯文本渲染 —— 猜错高亮比不高亮更难看。
+ *
+ * 认得的语言才上色，其它一律纯文本——猜错高亮比不高亮更难看。
+ * 现在覆盖：Python、C 系（C / C++）、前端三件套（JS / TS、HTML / XML、CSS），
+ * 外加 JSON。每一套都是一条带命名组的大正则，组名对到 [Tone]。
  */
 object CodeHi {
+
+    /** 一处着色要用哪支笔。名字对应 [Skin] 里的 code* 配色。 */
+    private enum class Tone { PLAIN, KW, STR, NUM, CMT, FN, BI }
+
+    /** 一套词法：正则 + 它真实拥有的命名组（取不存在的组会直接抛异常）。 */
+    private class Lexer(val pattern: Regex, val tones: Map<String, Tone>)
 
     private val py = Regex(
         "(?<cmt>#[^\\n]*)" +
@@ -51,15 +60,121 @@ object CodeHi {
         RegexOption.MULTILINE,
     )
 
-    /** 一套词法：正则 + 它真实拥有的命名组（取不存在的组会直接抛异常）。 */
-    private class Lexer(val pattern: Regex, val groups: List<String>)
+    /**
+     * JS / TS。
+     *
+     * 模板字符串按整段算一个字符串，`${}` 里嵌套的表达式不再细分——真细分的代价是
+     * 一条谁也看不懂的正则，而讲义里出现 `${a + b}` 时整段绿色也已经够读了。
+     */
+    private val js = Regex(
+        "(?<cmt>//[^\\n]*|/\\*[\\s\\S]*?\\*/)" +
+            "|(?<str>`(?:[^`\\\\]|\\\\.)*`|\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*')" +
+            "|(?<kw>\\b(?:const|let|var|function|return|if|else|for|while|do|switch|case|break" +
+            "|continue|new|class|extends|super|this|import|export|from|default|async|await" +
+            "|try|catch|finally|throw|typeof|instanceof|in|of|delete|void|yield|static|get|set" +
+            "|null|undefined|true|false|interface|type|implements|public|private|protected" +
+            "|readonly|enum|declare|as|satisfies)\\b)" +
+            "|(?<bi>\\b(?:console|document|window|Math|JSON|Object|Array|String|Number|Boolean" +
+            "|Promise|Map|Set|Date|RegExp|Error|fetch|require|module|exports|process" +
+            "|localStorage|sessionStorage|setTimeout|setInterval|requestAnimationFrame)\\b)" +
+            "|(?<fn>\\b[A-Za-z_$][\\w$]*(?=\\s*\\())" +
+            "|(?<num>\\b(?:0[xX][0-9a-fA-F]+|\\d+\\.?\\d*(?:[eE][+-]?\\d+)?)\\b)"
+    )
 
-    private val pyLexer = Lexer(py, listOf("cmt", "str", "kw", "bi", "fn", "num"))
-    private val cLexer = Lexer(c, listOf("cmt", "pre", "str", "kw", "fn", "num"))
+    /**
+     * HTML / XML / SVG / Vue 模板。
+     *
+     * 注释和属性值排在标签名前面：`<a href="x">` 里先认出引号里的东西，
+     * 剩下的 `<a`、`href` 才各自成组，否则 `>` 会被并进属性值。
+     */
+    private val html = Regex(
+        "(?<cmt><!--[\\s\\S]*?-->)" +
+            "|(?<decl><![^>]*>|<\\?[\\s\\S]*?\\?>)" +
+            "|(?<str>\"[^\"]*\"|'[^']*')" +
+            "|(?<tag></?[A-Za-z][\\w:.-]*|/?>)" +
+            "|(?<attr>\\b[A-Za-z_:@#][\\w:.@#-]*(?=\\s*=))" +
+            "|(?<ent>&[a-zA-Z#][\\w]*;)"
+    )
+
+    /**
+     * CSS / SCSS / Less。
+     *
+     * 属性名靠「后面跟冒号」认，所以 `color:` 上色而 `color` 这句中文里的词不上色；
+     * `#fff` 在数字组里，避免和 `id` 选择器的 `#` 混淆（那本来也不该算颜色）。
+     */
+    private val css = Regex(
+        "(?<cmt>/\\*[\\s\\S]*?\\*/|//[^\\n]*)" +
+            "|(?<str>\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*')" +
+            "|(?<at>@[a-zA-Z-]+)" +
+            "|(?<prop>[-a-zA-Z]+(?=\\s*:))" +
+            "|(?<num>#[0-9a-fA-F]{3,8}\\b|\\b\\d*\\.?\\d+(?:px|em|rem|%|vh|vw|vmin|vmax|s|ms|deg|fr|pt|ch)?)" +
+            "|(?<kw>!important|\\b(?:important|inherit|initial|unset|none|auto|flex|grid|block" +
+            "|inline|inline-block|absolute|relative|fixed|sticky|bold|normal|center)\\b)" +
+            "|(?<fn>[-a-zA-Z]+(?=\\())"
+    )
+
+    private val json = Regex(
+        "(?<key>\"(?:[^\"\\\\]|\\\\.)*\"(?=\\s*:))" +
+            "|(?<str>\"(?:[^\"\\\\]|\\\\.)*\")" +
+            "|(?<kw>\\b(?:true|false|null)\\b)" +
+            "|(?<num>-?\\b\\d+\\.?\\d*(?:[eE][+-]?\\d+)?)"
+    )
+
+    private val pyLexer = Lexer(
+        py,
+        mapOf(
+            "cmt" to Tone.CMT, "str" to Tone.STR, "kw" to Tone.KW,
+            "bi" to Tone.BI, "fn" to Tone.FN, "num" to Tone.NUM,
+        ),
+    )
+
+    private val cLexer = Lexer(
+        c,
+        mapOf(
+            "cmt" to Tone.CMT, "pre" to Tone.KW, "str" to Tone.STR,
+            "kw" to Tone.KW, "fn" to Tone.FN, "num" to Tone.NUM,
+        ),
+    )
+
+    private val jsLexer = Lexer(
+        js,
+        mapOf(
+            "cmt" to Tone.CMT, "str" to Tone.STR, "kw" to Tone.KW,
+            "bi" to Tone.BI, "fn" to Tone.FN, "num" to Tone.NUM,
+        ),
+    )
+
+    /** 标签名用函数色（蓝），属性名用关键字色（紫）：一眼能分出「盒子」和「盒子的参数」。 */
+    private val htmlLexer = Lexer(
+        html,
+        mapOf(
+            "cmt" to Tone.CMT, "decl" to Tone.CMT, "str" to Tone.STR,
+            "tag" to Tone.FN, "attr" to Tone.KW, "ent" to Tone.NUM,
+        ),
+    )
+
+    private val cssLexer = Lexer(
+        css,
+        mapOf(
+            "cmt" to Tone.CMT, "str" to Tone.STR, "at" to Tone.KW,
+            "prop" to Tone.FN, "num" to Tone.NUM, "kw" to Tone.KW, "fn" to Tone.FN,
+        ),
+    )
+
+    private val jsonLexer = Lexer(
+        json,
+        mapOf("key" to Tone.FN, "str" to Tone.STR, "kw" to Tone.KW, "num" to Tone.NUM),
+    )
 
     private fun lexerOf(lang: String): Lexer? = when (lang.trim().lowercase()) {
         "python", "py", "python3" -> pyLexer
         "c", "h", "cpp", "c++", "cc", "cxx", "hpp", "hxx" -> cLexer
+        "js", "javascript", "jsx", "mjs", "cjs", "node" -> jsLexer
+        "ts", "typescript", "tsx" -> jsLexer
+        "html", "htm", "xhtml", "xml", "svg", "vue", "astro" -> htmlLexer
+        "css", "scss", "sass", "less", "stylus" -> cssLexer
+        "json", "jsonc", "json5" -> jsonLexer
+        // 语言声明漏了的（只写了 ```）不算——那多半是字符画或纯输出，上色只会更乱
         else -> null
     }
 
@@ -71,20 +186,14 @@ object CodeHi {
             pop()
         }
 
-        val kw = SpanStyle(color = skin.codeKw, fontWeight = FontWeight.Bold)
-        val str = SpanStyle(color = skin.codeStr)
-        val num = SpanStyle(color = skin.codeNum)
-        val cmt = SpanStyle(color = skin.codeCmt, fontStyle = FontStyle.Italic)
-        val fn = SpanStyle(color = skin.codeFn)
-        val bi = SpanStyle(color = skin.codePlain)
         val styles = mapOf(
-            "cmt" to cmt,
-            "pre" to kw,
-            "str" to str,
-            "kw" to kw,
-            "bi" to bi,
-            "fn" to fn,
-            "num" to num,
+            Tone.PLAIN to plain,
+            Tone.KW to SpanStyle(color = skin.codeKw, fontWeight = FontWeight.Bold),
+            Tone.STR to SpanStyle(color = skin.codeStr),
+            Tone.NUM to SpanStyle(color = skin.codeNum),
+            Tone.CMT to SpanStyle(color = skin.codeCmt, fontStyle = FontStyle.Italic),
+            Tone.FN to SpanStyle(color = skin.codeFn),
+            Tone.BI to SpanStyle(color = skin.codePlain),
         )
 
         return buildAnnotatedString {
@@ -95,8 +204,8 @@ object CodeHi {
                     append(code.substring(cursor, m.range.first))
                     pop()
                 }
-                val hit = lexer.groups.firstOrNull { m.groups[it] != null }
-                pushStyle(hit?.let { styles.getValue(it) } ?: plain)
+                val hit = lexer.tones.entries.firstOrNull { m.groups[it.key] != null }
+                pushStyle(hit?.let { styles.getValue(it.value) } ?: plain)
                 append(m.value)
                 pop()
                 cursor = m.range.last + 1

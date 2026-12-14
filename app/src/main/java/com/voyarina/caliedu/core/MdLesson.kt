@@ -2,6 +2,7 @@ package com.voyarina.caliedu.core
 
 import com.voyarina.caliedu.model.Block
 import com.voyarina.caliedu.model.LessonPlan
+import com.voyarina.caliedu.model.OutlineNode
 import com.voyarina.caliedu.model.Question
 import com.voyarina.caliedu.model.StepBrief
 import com.voyarina.caliedu.model.StepContent
@@ -12,7 +13,7 @@ import com.voyarina.caliedu.model.StepContent
  * 不是每道题都值得现生成一遍——教材、笔记、别人整理好的题解，本来就已经是分好节的。
  * 正文原样保留，每节不带提问（question 留空），学习页会退化成纯阅读。
  *
- * 分节这件事比看上去麻烦，三个坑都踩过：
+ * 分节这件事比看上去麻烦，几个坑都踩过：
  * 1. 代码块里以 `#` 开头的是 Python 注释，不是标题。不认围栏的话，
  *    一份讲义会被 `# ======` 这种注释切出几十个只有两行的碎片。
  * 2. 讲义常常有多个一级标题（书名、章、部分）。只按「# 和 ## 都算一节」切，
@@ -20,6 +21,11 @@ import com.voyarina.caliedu.model.StepContent
  * 3. 同一批讲义的分节习惯并不统一：有的用 `##`，有的用 `###`，有的干脆用引用块
  *    当节标题。自动判断大部分时候对，但认错了只能整份重导——所以阅读器里
  *    留了一个下拉，让每一份讲义自己说按什么切。
+ * 4. 书是两三层目录（`## 第 1 章` 下面挂 `### 1.1`、`#### 1.1.1`）。只认一种标记
+ *    切出来的是一张平表，「1.1 / 1.2」全挤在同一级，看不出章和节的从属。
+ *
+ * 所以这里分两件事：**比 leaf 浅的标题是目录分组，等于 leaf 的才是正文一节**，
+ * 目录按标题的原生层级排成一棵树（见 [LessonPlan.outline]）。
  */
 object MdLesson {
 
@@ -47,6 +53,21 @@ object MdLesson {
 
     private const val MAX_TITLE = 40
 
+    /**
+     * 一节超过这个数就说明切得太碎（两百多节的书谁也不会一节一节翻），
+     * 自动判断往上退一级，宁可章粗一点也别给一张两百行的目录。
+     */
+    private const val MAX_SECTIONS = 220
+
+    /** 这一级标题里有这个比例是「编号标题」，才算作者的目录层级。 */
+    private const val NUMBERED = 0.8f
+
+    /** `0.1 …` `14.2 …` `3．…` 这类：以数字开头就是带编号的。 */
+    private val numberedStart = Regex("""^\s*\d""")
+
+    /** `第 3 章` `第二节` `附录 A` —— 中文书最常用的编号写法。 */
+    private val numberedCn = Regex("""^\s*(第\s*[0-9一二三四五六七八九十百千零〇两]+\s*[章节編编部讲课課]|附录)""")
+
     private data class Head(val line: Int, val level: Int, val text: String)
 
     fun parse(raw: String, fallbackTitle: String = "未命名讲义", mark: String = MARK_AUTO): Doc {
@@ -58,56 +79,117 @@ object MdLesson {
             val sections = quoteSections(lines)
             if (sections.isNotEmpty()) {
                 val title = heads.firstOrNull()?.text?.ifBlank { fallbackTitle } ?: fallbackTitle
-                return Doc(planOf(title, raw, sections), contentsOf(sections), ">")
+                return Doc(
+                    planOf(title, raw, sections, flatOutline(sections)),
+                    contentsOf(sections),
+                    ">",
+                )
             }
             return parse(raw, fallbackTitle, MARK_AUTO)
         }
 
         if (heads.isEmpty()) {
             // 没有任何标题：整篇当一节
-            val body = raw.trim()
-            val single = listOf("正文" to body)
-            return Doc(planOf(fallbackTitle, raw, single), contentsOf(single), MARK_AUTO)
+            val single = listOf("正文" to raw.trim())
+            return Doc(
+                planOf(fallbackTitle, raw, single, flatOutline(single)),
+                contentsOf(single),
+                MARK_AUTO,
+            )
         }
 
         val titleHead = heads.first()
         val title = titleHead.text.ifBlank { fallbackTitle }
         val picked = mark.toIntOrNull()
+        // 指定的级别在这份讲义里根本不存在（拿 `####` 切一份只有 `##` 的讲义）：
+        // 直接退回自动，别切出一节来糊弄。
+        if (picked != null && heads.drop(1).none { it.level == picked }) {
+            return parse(raw, fallbackTitle, MARK_AUTO)
+        }
         val level = picked ?: sectionLevel(heads.drop(1))
 
-        val sections = if (level <= 0) {
+        val built = if (level <= 0) {
             // 通篇只有一个标题：标题之后的所有内容当一节
-            val body = lines.drop(titleHead.line + 1).joinToString("\n").trim()
-            listOf("正文" to body)
+            val single = listOf("正文" to lines.drop(titleHead.line + 1).joinToString("\n").trim())
+            Built(single, flatOutline(single))
         } else {
             slice(lines, heads, level, titleHead.line + 1)
         }
-        if (sections.isEmpty() && picked != null) {
+        if (built.sections.isEmpty() && picked != null) {
             // 认错了标记（比如这份讲义根本没有 `###`）：退回自动，别给一个空列表
             return parse(raw, fallbackTitle, MARK_AUTO)
         }
-        val kept = mergeThin(sections)
-        return Doc(planOf(title, raw, kept), contentsOf(kept), picked?.toString() ?: MARK_AUTO)
+        val (kept, outline) = mergeThin(built.sections, built.outline)
+        if (kept.isEmpty()) {
+            // 认错了标记又退不回去：至少给一节，别让阅读器开成空白页
+            val single = listOf("正文" to raw.trim())
+            return Doc(
+                planOf(title, raw, single, flatOutline(single)),
+                contentsOf(single),
+                MARK_AUTO,
+            )
+        }
+        return Doc(
+            planOf(title, raw, kept, outline),
+            contentsOf(kept),
+            picked?.toString() ?: MARK_AUTO,
+        )
     }
+
+    /** 一节都没有分组时的目录：平铺成一列，和以前一样。 */
+    private fun flatOutline(sections: List<Pair<String, String>>): List<OutlineNode> =
+        sections.indices.map { OutlineNode(title = sections[it].first, depth = 0, step = it) }
 
     /**
      * 把过短的小节并进上一节。
      *
      * 原来是把短小节直接丢掉——但「短」不等于「空」，一节只有一句话也是正文，
      * 丢掉就再也读不到了。并进去时把标题留成小标题，位置和信息都在。
+     *
+     * 合并会让节号整体前移，目录里指向节号的条目要跟着改，所以一并返回新目录。
      */
-    private fun mergeThin(sections: List<Pair<String, String>>): List<Pair<String, String>> {
-        if (sections.none { it.second.length < MIN_BODY }) return sections
+    private fun mergeThin(
+        sections: List<Pair<String, String>>,
+        outline: List<OutlineNode>,
+    ): Pair<List<Pair<String, String>>, List<OutlineNode>> {
+        if (sections.none { it.second.length < MIN_BODY }) return sections to outline
+
         val out = mutableListOf<Pair<String, String>>()
-        sections.forEach { (name, body) ->
+        // 旧节号 -> 新节号。被并掉的节映射到它融进去的那一节。
+        val remap = IntArray(sections.size)
+        val merged = BooleanArray(sections.size)
+        sections.forEachIndexed { index, (name, body) ->
             if (body.length >= MIN_BODY || out.isEmpty()) {
+                remap[index] = out.size
                 out += name to body
             } else {
+                remap[index] = out.lastIndex
+                merged[index] = true
                 val last = out.removeAt(out.lastIndex)
                 out += last.first to (last.second + "\n\n## " + name + "\n\n" + body).trim()
             }
         }
-        return out
+        val nodes = outline.mapNotNull { node ->
+            val step = remap.getOrNull(node.step) ?: node.step
+            when {
+                node.group -> node.copy(step = step)
+                // 已被并进上一节：它自己的目录行要去掉，否则两条指向同一节
+                merged.getOrNull(node.step) == true -> null
+                else -> node.copy(step = step)
+            }
+        }
+        return out to settle(nodes, out.size)
+    }
+
+    /**
+     * 收尾：把指到「不存在的节」的条目清掉，然后按节号排一下段落顺序。
+     *
+     * 分组标题后面如果一节都没跟（文末粘着一个「第 3 部分」），它就没有落点，留着点不动。
+     */
+    private fun settle(nodes: List<OutlineNode>, total: Int): List<OutlineNode> {
+        if (total <= 0) return emptyList()
+        val last = total - 1
+        return nodes.filter { it.step in 0..last }
     }
 
     /**
@@ -141,40 +223,99 @@ object MdLesson {
     /**
      * 这一份讲义按几级标题分节。
      *
-     * 讲义几乎都用二级标题分节；只有二级标题不到两个时才往深处退一步，
-     * 再不行就退到一级。按标题数量投票会让「两个部分标题 + 25 个小节」
-     * 被判成两节，所以这里是有序的偏好，不是取最大值。
+     * 第一判据是**编号**：书里 `### 0.1` 有 146 个、`## 第 3 章` 用中文编号，
+     * 两级都带编号时取最深的那一级——那才是作者眼里的「一节」。
+     * 而 `## 1.1 读题` 下面跟着一堆没编号的小提问（`### 每类有多少张？`）时，
+     * 只有 `##` 算编号层级，节就停在 `##`，那些小提问留作正文小标题。
+     *
+     * 没编号可依的讲义退回老规矩：按 `## → ### → #` 的固定偏好挑，
+     * 这是这批教程一直在用的切法，不能因为换了算法就把已读的讲义切散。
      */
     private fun sectionLevel(rest: List<Head>): Int {
         if (rest.isEmpty()) return 0
         val counts = rest.groupingBy { it.level }.eachCount()
+        val eligible = (2..5).filter { (counts[it] ?: 0) >= 2 }
+        // 用得最多的那一级。编号还得比它更浅（或就是它）才算目录层级：
+        // 有的讲义把 `#### 1. …` 当正文里的列举，那一级虽然「带编号」，
+        // 但比真正的小节还深，按它切只会把一节拆成十几个碎片。
+        val busiest = eligible.maxByOrNull { counts[it] ?: 0 } ?: 1
+
+        val numbered = eligible
+            .filter { it <= busiest }
+            .filter { level ->
+                val heads = rest.filter { it.level == level }
+                heads.count { looksNumbered(it.text) } >= heads.size * NUMBERED
+            }
+            .maxOrNull()
+
+        if (numbered != null) {
+            if ((counts[numbered] ?: 0) <= MAX_SECTIONS) return numbered
+            // 切得太碎：退到它上面那些编号级别里节数够粗的一个
+            val coarser = eligible.filter { it < numbered }
+                .sortedWith(compareByDescending<Int> { counts[it] ?: 0 }.thenBy { it })
+            return coarser.firstOrNull { (counts[it] ?: 0) <= MAX_SECTIONS } ?: numbered
+        }
+
         return listOf(2, 3, 1, 4, 5, 6).firstOrNull { (counts[it] ?: 0) >= 2 }
             ?: rest.minOf { it.level }
     }
 
+    private fun looksNumbered(title: String): Boolean =
+        numberedStart.containsMatchIn(title) || numberedCn.containsMatchIn(title)
+
     /**
-     * 按 [level] 切段。
+     * 比 leaf 浅、但下面还挂着更深标题的行号。
      *
-     * - 同级标题开新节；
-     * - 更浅的标题（`# 第一部分`）不开节，它连同后面的引言挂到**下一节**的开头，
-     *   这样「第一部分」正好出现在它覆盖的那几节之前，而不是上一节的尾巴上；
-     * - 更深的标题留在正文里，照常当小标题渲染。
+     * 只用来判断「这个标题是分组还是一节」：`## 第 2 章` 底下如果直接是 `## 第 3 章`，
+     * 它没有小节可包，自己就该是一节；否则它的正文会被塞进下一章的第一节。
+     */
+    private fun hasChild(heads: List<Head>, index: Int): Boolean {
+        val level = heads[index].level
+        for (j in index + 1 until heads.size) {
+            val other = heads[j]
+            if (other.level <= level) return false
+            if (other.level > level) return true
+        }
+        return false
+    }
+
+    private class Built(
+        val sections: List<Pair<String, String>>,
+        val outline: List<OutlineNode>,
+    )
+
+    /**
+     * 按 [level] 切成「正文节 + 目录」。
+     *
+     * - 等于 [level] 的标题开新节；
+     * - 比它浅、底下真有小节的（`## 第 1 章`）不开节，记成目录里的一个分组，
+     *   它连同后面的引言挂到**下一节**的开头，这样「第 1 章」正好出现在它覆盖的那几节之前；
+     * - 比它浅、底下空无一节的（正文只有一段导语的 `## 第 2 章`），自己就是一节；
+     * - 更深的标题（`#### 1.1.1`）留在正文里，照常当小标题渲染。
      */
     private fun slice(
         lines: List<String>,
         heads: List<Head>,
         level: Int,
         from: Int,
-    ): List<Pair<String, String>> {
+    ): Built {
         val byLine = heads.associateBy { it.line }
-        val out = mutableListOf<Pair<String, String>>()
-        var title: String? = null
-        var body = mutableListOf<String>()
+        val childless = heads.indices
+            .filter { heads[it].level < level && !hasChild(heads, it) }
+            .map { heads[it].line }
+            .toSet()
+
+        val sections = mutableListOf<Pair<String, String>>()
+        val outline = mutableListOf<OutlineNode>()
+        // 当前所处的分组路径：(级别, 标题)。级别只用来判断谁是谁的父节点。
+        val groups = mutableListOf<Pair<Int, String>>()
         // 还没找到归属的「部分 / 章」标题与它们的引言
         val pending = mutableListOf<String>()
+        var title: String? = null
+        var body = mutableListOf<String>()
 
         fun flush() {
-            title?.let { out += it to body.joinToString("\n").trim() }
+            title?.let { sections += it to body.joinToString("\n").trim() }
             title = null
             body = mutableListOf()
         }
@@ -185,24 +326,39 @@ object MdLesson {
                 if (title != null) body += lines[i] else pending += lines[i]
                 continue
             }
+            val asSection = head.level == level || head.line in childless
             when {
-                head.level == level -> {
-                    // 只有全文开篇（还没切出任何一节）的引言才单独成为「前言」。
-                    // 中途的引言是「部分 / 章」标题的开场，属于下一节，不能单拎出来。
-                    if (title == null && out.isEmpty() &&
+                asSection -> {
+                    // 只有全文开篇（还没进任何分组、也没切出任何一节）的引言才单独成「前言」。
+                    // 已经进了某一章，那段话是章的开场白，属于下一节，不能单拎成一节——
+                    // 目录里在章下面挂一条「前言」纯属添乱。
+                    if (title == null && sections.isEmpty() && outline.isEmpty() &&
                         pending.joinToString("\n").trim().length >= MIN_BODY
                     ) {
-                        out += "前言" to pending.joinToString("\n").trim()
+                        outline += OutlineNode("前言", 0, 0)
+                        sections += "前言" to pending.joinToString("\n").trim()
                         pending.clear()
                     }
                     flush()
-                    title = head.text.ifBlank { "第 ${out.size + 1} 节" }
+                    // 浅标题自己当一节时，先把跟它同级的旧分组弹掉，它的缩进才对
+                    while (groups.isNotEmpty() && groups.last().first >= head.level) {
+                        groups.removeAt(groups.lastIndex)
+                    }
+                    title = head.text.ifBlank { "第 ${sections.size + 1} 节" }
+                    outline += OutlineNode(title.orEmpty(), groups.size, sections.size)
                     body = pending.toMutableList()
                     pending.clear()
                 }
 
                 head.level < level -> {
                     flush()
+                    while (groups.isNotEmpty() && groups.last().first >= head.level) {
+                        groups.removeAt(groups.lastIndex)
+                    }
+                    val name = head.text.ifBlank { "第 ${outline.size + 1} 部分" }
+                    groups += head.level to name
+                    outline += OutlineNode(name, groups.size - 1, sections.size, group = true)
+                    // 组标题本身留在正文里：它正是这一章第一页最上面的那行字。
                     pending += lines[i]
                 }
 
@@ -212,11 +368,11 @@ object MdLesson {
         flush()
 
         // 文末还挂着「部分」标题却没有下一节，并回最后一节，别丢
-        if (pending.isNotEmpty() && out.isNotEmpty()) {
-            val last = out.removeAt(out.lastIndex)
-            out += last.first to (last.second + "\n" + pending.joinToString("\n")).trim()
+        if (pending.isNotEmpty() && sections.isNotEmpty()) {
+            val last = sections.removeAt(sections.lastIndex)
+            sections += last.first to (last.second + "\n" + pending.joinToString("\n")).trim()
         }
-        return out
+        return Built(sections, settle(outline, sections.size))
     }
 
     /**
@@ -290,12 +446,18 @@ object MdLesson {
         return out
     }
 
-    private fun planOf(title: String, raw: String, sections: List<Pair<String, String>>): LessonPlan {
+    private fun planOf(
+        title: String,
+        raw: String,
+        sections: List<Pair<String, String>>,
+        outline: List<OutlineNode>,
+    ): LessonPlan {
         val steps = sections.mapIndexed { index, (name, body) ->
             StepBrief(
                 n = index + 1,
                 title = name.replace(Regex("\\s+"), " ").trim(),
-                stage = "讲义",
+                // 讲义不是「第几步」，目录里挂一句「讲义」纯属占地方，留空。
+                stage = "",
                 goal = lead(body),
                 judgeKind = "none",
             )
@@ -311,6 +473,7 @@ object MdLesson {
             tags = if (guessed != null) listOf(guessed) else Subject.normalize(emptyList(), track, title),
             steps = steps,
             needsRun = false,
+            outline = outline,
         )
     }
 
@@ -326,6 +489,26 @@ object MdLesson {
                 summary = emptyList(),
             )
         }.associateBy { it.n }
+
+    /**
+     * 每一章从哪一节开始，`节号 -> 章名`。通读时在节前印一行小字，翻到哪一章心里有数。
+     *
+     * 只给分组的第一节盖印：同一章里第二、三节不再重复章名。
+     * 嵌套时印整条路径（`第二编 · 第 5 章`），只印「第 5 章」会不知道自己在哪一编。
+     */
+    fun groupHeaders(plan: LessonPlan): Map<Int, String> {
+        if (plan.outline.isEmpty()) return emptyMap()
+        val path = mutableListOf<String>()
+        val out = mutableMapOf<Int, String>()
+        plan.outline.forEach { node ->
+            if (!node.group) return@forEach
+            while (path.size > node.depth) path.removeAt(path.lastIndex)
+            while (path.size < node.depth) path += ""
+            if (path.size == node.depth) path += node.title else path[node.depth] = node.title
+            out[node.step] = path.joinToString(" · ")
+        }
+        return out
+    }
 
     /** 取正文第一句当这节的摘要，目录里能看到「这节讲什么」。 */
     private fun lead(body: String): String {

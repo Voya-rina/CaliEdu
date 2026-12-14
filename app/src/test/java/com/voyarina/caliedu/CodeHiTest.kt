@@ -91,6 +91,42 @@ class CodeHiTest {
     }
 
     @Test
+    fun jsHighlightsKeywordsStringsAndCalls() {
+        // \u0024 是美元号：模板字符串里的 ${…} 在 Kotlin 源码里会被当插值
+        val code = "const a = 1; // 注释\nconsole.log(`x\u0024{a}`);\n"
+        assertEquals(code, CodeHi.highlight(code, "js", skin).text)
+        assertEquals(skin.codeKw, colourOf(code, "js", "const"))
+        assertEquals(skin.codeCmt, colourOf(code, "js", "// 注释"))
+        assertEquals(skin.codeStr, colourOf(code, "js", "`x\u0024{a}`"))
+        assertEquals(skin.codeFn, colourOf(code, "js", "log"))
+        assertEquals(skin.codeNum, colourOf(code, "js", "1"))
+        // ts 走同一套词法
+        assertEquals(skin.codeKw, colourOf("const x: number = 2", "ts", "const"))
+    }
+
+    @Test
+    fun htmlHighlightsTagsAttributesAndValues() {
+        val code = "<div class=\"box\">hi</div>\n"
+        assertEquals(code, CodeHi.highlight(code, "html", skin).text)
+        assertEquals(skin.codeFn, colourOf(code, "html", "div"))
+        assertEquals(skin.codeKw, colourOf(code, "html", "class"))
+        assertEquals(skin.codeStr, colourOf(code, "html", "\"box\""))
+        // 注释整段算一个记号，里面的中文也是注释色
+        val withComment = "<!-- 隐藏 -->\n<p>x</p>\n"
+        val out = CodeHi.highlight(withComment, "html", skin)
+        assertEquals(skin.codeCmt, colorAt(out, out.text.indexOf("隐藏")))
+    }
+
+    @Test
+    fun cssHighlightsPropertiesColoursAndUnits() {
+        val code = ".a { color: #fff; margin: 8px; }\n"
+        assertEquals(code, CodeHi.highlight(code, "css", skin).text)
+        assertEquals(skin.codeFn, colourOf(code, "css", "color"))
+        assertEquals(skin.codeNum, colourOf(code, "css", "#fff"))
+        assertEquals(skin.codeNum, colourOf(code, "css", "8px"))
+    }
+
+    @Test
     fun unknownLanguageStaysPlain() {
         val code = "SELECT * FROM t WHERE id = 1;"
         val out = CodeHi.highlight(code, "sql", skin)

@@ -5,21 +5,30 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,7 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -39,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.voyarina.caliedu.core.QaParser
 
 sealed class MdNode {
@@ -60,8 +74,70 @@ internal sealed class AnswerPart {
     data class Code(val lang: String, val code: String) : AnswerPart()
 }
 
-private val tableRule = Regex("""^:?-{2,}:?$""")
+private val tableRule = Regex("""^:?-{1,}:?$""")
 private val orderedLine = Regex("""^\d+[.)]\s+""")
+
+/**
+ * 把一行表格切成格子。
+ *
+ * 直接从 `|` 上切会把 `` `a || b` `` 这种行内代码切成两半，后面的列就整排错位；
+ * 所以进反引号之后就不再认分隔符，`\|` 按字面量放进格子里。
+ */
+private fun splitRow(line: String): List<String> {
+    val body = line.trim().removePrefix("|").removeSuffix("|")
+    val out = mutableListOf<String>()
+    val cell = StringBuilder()
+    var tick = false
+    var i = 0
+    while (i < body.length) {
+        val c = body[i]
+        when {
+            c == '\\' && i + 1 < body.length && body[i + 1] == '|' -> {
+                cell.append('|')
+                i += 2
+            }
+
+            c == '`' -> {
+                tick = !tick
+                cell.append(c)
+                i++
+            }
+
+            c == '|' && !tick -> {
+                out += cell.toString().trim()
+                cell.clear()
+                i++
+            }
+
+            else -> {
+                cell.append(c)
+                i++
+            }
+        }
+    }
+    out += cell.toString().trim()
+    return out
+}
+
+/**
+ * 补齐表格的行宽。
+ *
+ * 少一格的行会让后面整列左移，多出来的（行内代码里漏网的 `|`）塞回最后一格——
+ * 表格是给人对照着看的，错位一次就废了，宁可把内容挤在一格里。
+ */
+private fun normalize(rows: List<List<String>>): MdNode.Table {
+    val head = rows.first()
+    val columns = head.size.coerceAtLeast(2)
+    val body = rows.drop(1).map { row ->
+        when {
+            row.size == columns -> row
+            row.size > columns ->
+                row.take(columns - 1) + row.drop(columns - 1).joinToString(" | ")
+            else -> row + List(columns - row.size) { "" }
+        }
+    }
+    return MdNode.Table(head, body)
+}
 
 fun parseMarkdown(source: String): List<MdNode> {
     val lines = source.replace("\r\n", "\n").split("\n")
@@ -152,12 +228,12 @@ fun parseMarkdown(source: String): List<MdNode> {
                 flush()
                 val rows = mutableListOf<List<String>>()
                 while (i < lines.size && lines[i].trim().startsWith("|")) {
-                    rows += lines[i].trim().trim('|').split('|').map { it.trim() }
+                    rows += splitRow(lines[i].trim())
                     i++
                 }
                 val data = rows.filterNot { row -> row.all { tableRule.matches(it) } }
                 when {
-                    data.size >= 2 -> out += MdNode.Table(data.first(), data.drop(1))
+                    data.size >= 2 -> out += normalize(data)
                     data.size == 1 -> out += MdNode.Para(data.first().joinToString("  "))
                 }
             }
@@ -659,6 +735,9 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
         else -> null
     }
     val codeLang = if (tag != null) "text" else lang
+    // 没写语言的块：多半是字符画、目录树、运行日志。这类东西一折行就全乱，
+    // 所以不折、横着拖，另给一个放大镜——两指一张，整幅图才看得清。
+    val plain = lang.isBlank()
     val shape = RoundedCornerShape(skin.radiusBlock)
     val decorated = Modifier
         .fillMaxWidth()
@@ -672,6 +751,8 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
 
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var copied by remember(code) { mutableStateOf(false) }
+    var zoom by remember(code) { mutableStateOf(false) }
+    val scroll = rememberScrollState()
 
     Column(decorated) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -689,6 +770,22 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
                 )
             }
             Spacer(Modifier.weight(1f))
+            if (plain) {
+                Box(
+                    Modifier
+                        .size(skin.ui(26f))
+                        .clickable { zoom = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.ZoomIn,
+                        contentDescription = "放大",
+                        tint = skin.sub,
+                        modifier = Modifier.size(skin.ui(15f)),
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+            }
             Text(
                 if (copied) "已复制" else "复制",
                 fontSize = skin.fs(10.5f),
@@ -703,56 +800,213 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
             )
         }
         Spacer(Modifier.height(5.dp))
-        Text(
-            text = CodeHi.highlight(code, codeLang, skin),
-            fontFamily = skin.mono,
-            fontSize = skin.fs(12.5f),
-            lineHeight = skin.fs(20f),
-            softWrap = true,
-        )
+        if (plain) {
+            // 横向拖动而不是折行：字符画的每一列都得对齐，折一次就散了。
+            Box(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
+                Text(
+                    text = CodeHi.highlight(code, codeLang, skin),
+                    fontFamily = skin.mono,
+                    fontSize = skin.fs(12.5f),
+                    lineHeight = skin.fs(20f),
+                    softWrap = false,
+                )
+            }
+        } else {
+            Text(
+                text = CodeHi.highlight(code, codeLang, skin),
+                fontFamily = skin.mono,
+                fontSize = skin.fs(12.5f),
+                lineHeight = skin.fs(20f),
+                softWrap = true,
+            )
+        }
+    }
+
+    if (zoom) {
+        CodeZoom(code, skin) { zoom = false }
     }
 }
 
+/**
+ * 字符画放大镜。
+ *
+ * 一张流程图摊在手机上是没法读的：一屏只能看到十来列，剩下的要靠拖。
+ * 这里给一张干净的画布，两指缩放、单指拖着走，放大到能看清为止。
+ */
 @Composable
-private fun TableBlock(node: MdNode.Table, skin: Skin) {
-    val columnWidth = if (node.head.size <= 2) 150.dp else 120.dp
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-    ) {
-        Row(
+private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    // 浅色皮肤配深画布、深色皮肤配原底：字符画要的是一块安静的背景。
+    val darkCanvas = skin.bg.luminance() > 0.5f
+    val ink = if (darkCanvas) Color(0xFFE5E7EB) else skin.text
+
+    Dialog(onDismissRequest = onDismiss) {
+        Box(
             Modifier
-                .background(skin.accentSoft)
-                .padding(vertical = 6.dp)
+                .fillMaxSize()
+                .background((if (darkCanvas) Color(0xFF0B0C10) else skin.bg).copy(alpha = 0.97f))
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val next = (scale * zoom).coerceIn(1f, 8f)
+                        scale = next
+                        offset = if (next <= 1.01f) Offset.Zero else offset + pan
+                    }
+                },
+            contentAlignment = Alignment.Center,
         ) {
-            node.head.forEach { cell -> Cell(cell, true, columnWidth, skin) }
-        }
-        node.rows.forEach { row ->
+            // 必须先按「不折行所需的宽度」排版再缩放：直接塞进屏幕宽度，
+            // 超出去的那半张图会被裁掉，放大也只能看到裁剩的部分。
+            Box(
+                Modifier
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
+                    .wrapContentSize(unbounded = true)
+            ) {
+                Text(
+                    text = code,
+                    fontFamily = skin.mono,
+                    fontSize = skin.fs(11f),
+                    lineHeight = skin.fs(16f),
+                    softWrap = false,
+                    color = ink,
+                )
+            }
             Row(
                 Modifier
-                    .padding(vertical = 6.dp)
-                    .background(Color.Transparent)
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp),
             ) {
-                row.forEach { cell -> Cell(cell, false, columnWidth, skin) }
+                ZoomKey("−") {
+                    scale = (scale / 1.5f).coerceAtLeast(1f)
+                    if (scale <= 1.01f) offset = Offset.Zero
+                }
+                Spacer(Modifier.width(8.dp))
+                ZoomKey("+") { scale = (scale * 1.5f).coerceAtMost(8f) }
+                Spacer(Modifier.width(8.dp))
+                ZoomKey("×", onDismiss)
             }
         }
     }
 }
 
 @Composable
-private fun Cell(text: String, header: Boolean, width: Dp, skin: Skin) {
+private fun ZoomKey(label: String, onClick: () -> Unit) {
+    val skin = LocalSkin.current
+    // 放大镜里底色是深是浅由当前皮肤决定，按键跟着走同一个调子
+    val dark = skin.bg.luminance() > 0.5f
+    val fg = if (dark) Color(0xFFE5E7EB) else skin.text
+    Box(
+        Modifier
+            .size(skin.ui(34f))
+            .background(fg.copy(alpha = 0.12f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = skin.fs(15f), color = fg)
+    }
+}
+/**
+ * 表格。
+ *
+ * 原来的写法每列写死 150dp，四列就是 600dp —— 手机上三分之一直接甩到屏幕外，
+ * 而且各列不跟着内容分配宽度，短列空一大块、长列挤成竖排。现在按字数分宽度：
+ * 能塞进屏幕就铺满，塞不下（列多、或有窄列被压得太窄）就整体横着拖。
+ */
+@Composable
+private fun TableBlock(node: MdNode.Table, skin: Skin) {
+    val columns = maxOf(node.head.size, node.rows.maxOfOrNull { it.size } ?: 0)
+    if (columns == 0) return
+    // 每列按最长的那个格子的字宽（中文算两个）估权重，夹在 2~24 之间：
+    // 一列里有个超长句子不该把那列撑到半屏。
+    val weights = remember(node) {
+        (0 until columns).map { c ->
+            val widest = (listOf(node.head) + node.rows).maxOfOrNull { row ->
+                displayWidth(row.getOrNull(c).orEmpty())
+            } ?: 0
+            widest.coerceIn(2, 24).toFloat()
+        }
+    }
+    val rows = remember(node) {
+        node.rows.map { row -> (0 until columns).map { row.getOrNull(it).orEmpty() } }
+    }
+    val scroll = rememberScrollState()
+    val head = remember(node) { (0 until columns).map { node.head.getOrNull(it).orEmpty() } }
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val total = weights.sum().coerceAtLeast(1f)
+        // 每列至少占一成四，否则一列三个字的表头会被挤成一字数行。
+        val shares = weights.map { (it / total).coerceAtLeast(0.14f) }
+        val shareSum = shares.sum()
+        // 六列以上再横着拖：四列以内靠分配宽度就能读，拖动反而更容易看漏列。
+        val needScroll = columns >= 6
+        val widths = if (needScroll) {
+            weights.map { (it * 13f).dp.coerceAtLeast(70.dp) }
+        } else {
+            shares.map { this.maxWidth * (it / shareSum) }
+        }
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .let { if (needScroll) it.horizontalScroll(scroll) else it }
+        ) {
+            Row {
+                head.forEachIndexed { index, cell ->
+                    TableCell(cell, header = true, skin = skin, width = widths[index])
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(skin.accent.copy(alpha = 0.35f))
+            )
+            rows.forEach { row ->
+                Row {
+                    row.forEachIndexed { index, cell ->
+                        TableCell(cell, header = false, skin = skin, width = widths[index])
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(skin.line.copy(alpha = 0.6f))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TableCell(text: String, header: Boolean, skin: Skin, width: Dp) {
     Text(
         text = inlineMarkdown(text, skin),
-        fontSize = skin.smallSize,
-        lineHeight = skin.smallSize * 1.55f,
+        fontSize = if (header) skin.fs(12f) else skin.fs(12.5f),
+        lineHeight = skin.fs(19f),
         color = if (header) skin.accentDeep else skin.text,
-        fontWeight = if (header) FontWeight.Bold else FontWeight.Normal,
+        fontWeight = if (header) FontWeight.Medium else FontWeight.Normal,
         modifier = Modifier
             .width(width)
-            .padding(horizontal = 8.dp),
-        textAlign = TextAlign.Start,
+            .padding(horizontal = if (header) 8.dp else 8.dp, vertical = 7.dp),
     )
+}
+
+/** 估算一格有多宽：中文和全角符号算两个字符宽，其余算一个。 */
+private fun displayWidth(text: String): Int {
+    var width = 0
+    text.forEach { c ->
+        width += when {
+            c.code > 0x2E80 -> 2
+            else -> 1
+        }
+    }
+    return width
 }
 
 /**

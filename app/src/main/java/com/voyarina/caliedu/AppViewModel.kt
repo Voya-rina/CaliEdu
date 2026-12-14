@@ -1873,16 +1873,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         work?.cancel()
         switchLesson()
         endLoading()
-        // 讲义型记录只存了原文，正文在打开时重新切一遍
-        val restored = if (record.contents.isEmpty() && isDocPlan(record)) {
-            runCatching { MdLesson.parse(record.source, record.headline, record.mark).contents }
-                .getOrDefault(emptyMap())
+        // 讲义型记录只存了原文，正文在打开时重新切一遍。
+        // 顺手把目录也补上：老记录存的是没有层级的那一版 plan，目录会退化成一条平表。
+        val doc = if (isDocPlan(record) &&
+            (record.contents.isEmpty() || record.plan.outline.isEmpty())
+        ) {
+            runCatching { MdLesson.parse(record.source, record.headline, record.mark) }.getOrNull()
+                ?.takeIf { it.plan.steps.isNotEmpty() }
         } else {
-            record.contents
+            null
         }
+        val plan = doc?.plan ?: record.plan
+        // 重新切过就用新切出来的正文：节号对不上旧的那一份，混着用会串页。
+        val restored = doc?.contents ?: record.contents
         draft = ""
         state = state.copy(
-            plan = record.plan,
+            plan = plan,
             contents = restored,
             screen = Screen.LESSON,
             offline = record.offline,
@@ -1890,7 +1896,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 取两者较大的，别让刚读的十几节退回去。
             progress = Progress(
                 idx = (if (record.isDoc) maxOf(record.cursor, record.readingAt) else record.cursor)
-                    .coerceIn(0, maxOf(0, record.plan.steps.lastIndex))
+                    .coerceIn(0, maxOf(0, plan.steps.lastIndex))
             ),
             feedback = null,
             notes = "",
@@ -1914,7 +1920,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 record.passed.isNotEmpty() -> record.passed.toSet()
                 // 旧记录只有 cursor：走到第 N 步，就当前面都过了，不然一打开全是没答的。
                 record.cursor > 0 ->
-                    (0 until record.cursor.coerceAtMost(record.plan.steps.size)).toSet()
+                    (0 until record.cursor.coerceAtMost(plan.steps.size)).toSet()
                 else -> emptySet()
             },
         )
@@ -1932,7 +1938,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshDoc(record: LessonRecord, doc: MdLesson.Doc, raw: String): LessonRecord {
         if (doc.plan.steps.isEmpty()) return record
         val sameShape = record.plan.steps.size == doc.plan.steps.size &&
-            record.plan.steps.map { it.title } == doc.plan.steps.map { it.title }
+            record.plan.steps.map { it.title } == doc.plan.steps.map { it.title } &&
+            record.plan.outline == doc.plan.outline
         if (sameShape) return record
 
         val updated = record.copy(

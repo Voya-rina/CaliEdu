@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,12 +26,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voyarina.caliedu.UiState
+import com.voyarina.caliedu.core.MdLesson
 
 /**
  * 通读模式：不再一步一步卡关，把已生成的讲义按顺序连成一篇。
@@ -42,15 +46,19 @@ fun ReadingView(
     listState: LazyListState,
     onGenerate: (Int) -> Unit,
     onFocusStep: (Int) -> Unit,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
     val skin = LocalSkin.current
     val plan = state.plan ?: return
+    // 每章第一节头上印一行章名：翻到一半也知道自己在哪一章。
+    val captions = remember(plan) { MdLesson.groupHeaders(plan) }
 
     LazyColumn(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 20.dp),
+        contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item {
@@ -67,7 +75,21 @@ fun ReadingView(
 
         itemsIndexed(plan.steps) { index, brief ->
             val content = state.contents[brief.n]
+            // 章标题已经在正文最上面当大标题排着了，就不再重复一行小字。
+            val body = content?.blocks?.joinToString("\n\n") { it.md }.orEmpty()
+            val caption = captions[index]?.takeIf { !body.trimStart().startsWith("#") }
             Column(Modifier.padding(top = 18.dp)) {
+                if (caption != null) {
+                    Text(
+                        text = if (skin.chromeUppercase) caption.uppercase() else caption,
+                        fontSize = skin.fs(11f),
+                        letterSpacing = if (skin.chromeUppercase) 0.6.sp else 0.sp,
+                        color = skin.sub,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier
@@ -116,7 +138,7 @@ fun ReadingView(
                     )
                 } else {
                     // 通读模式把 deep 块也放出来——想深看的时候正好在这儿。
-                    Markdown(dropDuplicateTitle(content.blocks.joinToString("\n\n") { it.md }, brief.title))
+                    Markdown(dropDuplicateTitle(body, brief.title))
                     if (content.summary.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         Column(

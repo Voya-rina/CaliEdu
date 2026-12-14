@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,7 +66,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -227,138 +230,29 @@ fun LessonScreen(
         }
     }
 
-    Column(
+    // 顶栏和底栏浮在正文上：没有按钮的地方不再是一整条底色，文章从那块空处透出来。
+    // 两条栏自己的高度量出来交给正文当上下留白，免得第一行字永远压在「返回」底下。
+    var topH by remember { mutableIntStateOf(0) }
+    var botH by remember { mutableIntStateOf(0) }
+
+    Box(
         Modifier
             .fillMaxSize()
             .background(skin.bg)
             .imePadding()
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 4.dp, end = 6.dp, top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = skin.accent)
-            }
-            // 标题这一整块就是目录入口：点它弹目录，右边只留一个齿轮。
-            Column(
-                Modifier
-                    .weight(1f)
-                    .clickable { dirOpen = true }
-                    .padding(vertical = 4.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        plan.title,
-                        fontSize = skin.smallSize,
-                        fontWeight = FontWeight.Medium,
-                        color = skin.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        Icons.Rounded.ExpandMore,
-                        contentDescription = "目录",
-                        tint = skin.sub.copy(alpha = 0.5f),
-                        modifier = Modifier.size(skin.ui(13f)),
-                    )
-                }
-                val tag = Category.majorOf(plan)
-                val unit = if (state.isDoc) "节" else "步"
-                val meta = when {
-                    state.reading -> "通读 · 第 ${readingIndex + 1} / ${plan.steps.size} $unit"
-                    state.isDoc -> "第 ${state.progress.idx + 1} / ${plan.steps.size} $unit · $tag"
-                    state.offline -> "示例 · 第 ${state.progress.idx + 1} 步"
-                    else -> buildString {
-                        append("第 ${state.progress.idx + 1} 步 · ${brief?.stage.orEmpty()}")
-                        if (tag.isNotBlank()) append(" · ").append(tag)
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        trackIcon(track),
-                        contentDescription = track.label,
-                        tint = skin.sub,
-                        modifier = Modifier.size(skin.ui(11f)),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (skin.chromeUppercase) meta.uppercase() else meta,
-                        fontSize = skin.fs(11.5f),
-                        letterSpacing = if (skin.chromeUppercase) 0.6.sp else 0.sp,
-                        color = skin.sub,
-                    )
-                }
-            }
-            // 设置里能把它请到顶栏来：切通读本来是最常用的动作，不该每次进面板。
-            if (state.readingBar) {
-                IconButton(onClick = onToggleReading) {
-                    Icon(
-                        if (state.reading) Icons.Rounded.ViewAgenda else Icons.AutoMirrored.Rounded.MenuBook,
-                        contentDescription = if (state.reading) "回到单步" else "通读",
-                        tint = if (state.reading) skin.accent else skin.sub,
-                    )
-                }
-            }
-            IconButton(onClick = { settingsOpen = true }) {
-                Icon(
-                    Icons.Rounded.Settings,
-                    contentDescription = "阅读设置",
-                    tint = skin.sub,
-                )
-            }
-        }
-
-        if (state.reviewing) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(skin.accentSoft)
-                    .padding(start = 20.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (state.isDoc) "回看中 · 只读" else "回看中 · 题目不再要求作答",
-                    fontSize = skin.fs(11.5f),
-                    color = skin.accentDeep,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "结束回看",
-                    fontSize = skin.fs(11.5f),
-                    color = skin.accentDeep,
-                    modifier = Modifier
-                        .clickable(onClick = onEndReview)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-        }
-
-        Segments(
-            total = plan.steps.size,
-            // 通读时这条线跟着滚动走：读到哪一节，线就填到哪一节。
-            current = if (state.reading) readingIndex else state.progress.idx,
-            skin = skin,
-            onClick = { dirOpen = true },
-        )
         if (state.reading) {
-            Box(Modifier.weight(1f)) {
-                ReadingView(
-                    state = state,
-                    listState = readingList,
-                    onGenerate = onGenerate,
-                    onFocusStep = onFocusStep,
-                )
-            }
-            ReadToolbar(state, onGenerate)
+            ReadingView(
+                state = state,
+                listState = readingList,
+                onGenerate = onGenerate,
+                onFocusStep = onFocusStep,
+                contentPadding = PaddingValues(top = topH.dp, bottom = botH.dp),
+            )
         } else {
             Box(
                 Modifier
-                    .weight(1f)
+                    .fillMaxSize()
                     .clipToBounds()
                     .onSizeChanged { bodyWidth = it.width }
                     .pointerInput(state.progress.idx, state.finished, state.reading, canNext) {
@@ -403,10 +297,77 @@ fun LessonScreen(
                     onReview = onReview,
                     onRetry = onRetry,
                     dx = dx.value,
+                    contentPad = PaddingValues(top = topH.dp, bottom = botH.dp),
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            if (!state.finished) {
+        }
+
+        Column(
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .onSizeChanged { topH = it.height }
+        ) {
+            TopBar(
+                state = state,
+                track = track,
+                readingIndex = readingIndex,
+                onBack = onBack,
+                onOpenDir = { dirOpen = true },
+                onToggleReading = onToggleReading,
+                onSettings = { settingsOpen = true },
+            )
+            if (state.reviewing) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(skin.accentSoft.copy(alpha = 0.92f))
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (state.isDoc) "回看中 · 只读" else "回看中 · 题目不再要求作答",
+                            fontSize = skin.fs(11.5f),
+                            color = skin.accentDeep,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "结束回看",
+                            fontSize = skin.fs(11.5f),
+                            color = skin.accentDeep,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(100.dp))
+                                .clickable(onClick = onEndReview)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+            Segments(
+                total = plan.steps.size,
+                // 通读时这条线跟着滚动走：读到哪一节，线就填到哪一节。
+                current = if (state.reading) readingIndex else state.progress.idx,
+                skin = skin,
+                onClick = { dirOpen = true },
+            )
+        }
+
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .onSizeChanged { botH = it.height }
+        ) {
+            if (state.reading) {
+                ReadToolbar(state, onGenerate)
+            } else if (!state.finished) {
                 StepBottomBar(
                     state = state,
                     showSymbols = track == Track.MATH && typing && !state.canAdvance && !state.grading,
@@ -478,6 +439,131 @@ fun LessonScreen(
             },
             onRecategorize = onRecategorize,
             onDismiss = { dirOpen = false },
+        )
+    }
+}
+
+/**
+ * 顶栏。浮在正文上，只有控件本身有底片——按钮之间的空处透出文章。
+ *
+ * 标题那一整块就是目录入口：点它弹目录，右边只留一个齿轮。
+ */
+@Composable
+private fun TopBar(
+    state: UiState,
+    track: Track,
+    readingIndex: Int,
+    onBack: () -> Unit,
+    onOpenDir: () -> Unit,
+    onToggleReading: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    val skin = LocalSkin.current
+    val plan = state.plan ?: return
+    val brief = state.brief
+    // 底片不能太实（那就又变回一条白条），也不能太透（字压在正文上看不清）。
+    val glass = skin.bg.copy(alpha = if (skin.style == UiStyle.MATERIAL) 0.88f else 0.82f)
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 6.dp, end = 8.dp, top = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlassKey(Icons.AutoMirrored.Rounded.ArrowBack, "返回", onClick = onBack)
+        Spacer(Modifier.width(6.dp))
+        Column(
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(glass)
+                .clickable(onClick = onOpenDir)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    plan.title,
+                    fontSize = skin.smallSize,
+                    fontWeight = FontWeight.Medium,
+                    color = skin.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    Icons.Rounded.ExpandMore,
+                    contentDescription = "目录",
+                    tint = skin.sub.copy(alpha = 0.5f),
+                    modifier = Modifier.size(skin.ui(13f)),
+                )
+            }
+            val tag = Category.majorOf(plan)
+            val unit = if (state.isDoc) "节" else "步"
+            val meta = when {
+                state.reading -> "通读 · 第 ${readingIndex + 1} / ${plan.steps.size} $unit"
+                state.isDoc -> "第 ${state.progress.idx + 1} / ${plan.steps.size} $unit · $tag"
+                state.offline -> "示例 · 第 ${state.progress.idx + 1} 步"
+                else -> buildString {
+                    append("第 ${state.progress.idx + 1} 步")
+                    if (!brief?.stage.isNullOrBlank()) append(" · ").append(brief?.stage)
+                    if (tag.isNotBlank()) append(" · ").append(tag)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    trackIcon(track),
+                    contentDescription = track.label,
+                    tint = skin.sub,
+                    modifier = Modifier.size(skin.ui(11f)),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (skin.chromeUppercase) meta.uppercase() else meta,
+                    fontSize = skin.fs(11.5f),
+                    letterSpacing = if (skin.chromeUppercase) 0.6.sp else 0.sp,
+                    color = skin.sub,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        // 设置里能把它请到顶栏来：切通读本来是最常用的动作，不该每次进面板。
+        if (state.readingBar) {
+            Spacer(Modifier.width(6.dp))
+            GlassKey(
+                icon = if (state.reading) Icons.Rounded.ViewAgenda else Icons.AutoMirrored.Rounded.MenuBook,
+                label = if (state.reading) "回到单步" else "通读",
+                tint = if (state.reading) skin.accent else skin.sub,
+                onClick = onToggleReading,
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        GlassKey(Icons.Rounded.Settings, "阅读设置", onClick = onSettings)
+    }
+}
+
+/** 浮栏上的图标键：一枚半透明底片，其余什么都不画。 */
+@Composable
+private fun GlassKey(
+    icon: ImageVector,
+    label: String,
+    tint: Color? = null,
+    onClick: () -> Unit,
+) {
+    val skin = LocalSkin.current
+    Box(
+        Modifier
+            .size(skin.ui(38f))
+            .background(skin.bg.copy(alpha = if (skin.style == UiStyle.MATERIAL) 0.88f else 0.82f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = tint ?: skin.sub,
+            modifier = Modifier.size(skin.ui(19f)),
         )
     }
 }
@@ -661,44 +747,44 @@ private fun ReadToolbar(state: UiState, onGenerate: (Int) -> Unit) {
     val nextMissing = state.plan?.steps?.indexOfFirst { !state.contents.containsKey(it.n) } ?: -1
     // 都写完了就别留一条只有「已写 25 / 25 步」的空栏占着底部。
     if (nextMissing < 0 || state.offline) return
-    Column(Modifier.background(skin.bg)) {
-        if (skin.style != UiStyle.MATERIAL) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(skin.line)
-            )
-        }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "已写 ${state.contents.size} / ${state.stepCount} 步",
+            fontSize = skin.fs(12f),
+            color = skin.sub,
+            modifier = Modifier
+                .clip(RoundedCornerShape(100.dp))
+                .background(skin.bg.copy(alpha = 0.82f))
+                .padding(horizontal = 11.dp, vertical = 5.dp),
+        )
+        Spacer(Modifier.weight(1f))
+        val busy = state.waitingStep >= 0
         Row(
             Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 11.dp),
+                .clip(RoundedCornerShape(100.dp))
+                .background(skin.bg.copy(alpha = 0.82f))
+                .clickable(enabled = !busy) { onGenerate(nextMissing) }
+                .padding(horizontal = 13.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("已写 ${state.contents.size} / ${state.stepCount} 步", fontSize = skin.fs(12f), color = skin.sub)
-            Spacer(Modifier.weight(1f))
-            val busy = state.waitingStep >= 0
-            Row(
-                Modifier
-                    .clickable(enabled = !busy) { onGenerate(nextMissing) }
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(skin.ui(12f)),
-                        strokeWidth = 1.5.dp,
-                        color = skin.accent,
-                    )
-                    Spacer(Modifier.width(7.dp))
-                }
-                Text(
-                    if (busy) "正在写…" else "补写第 ${nextMissing + 1} 步",
-                    fontSize = skin.fs(12.5f),
-                    color = if (busy) skin.sub else skin.accent,
+            if (busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(skin.ui(12f)),
+                    strokeWidth = 1.5.dp,
+                    color = skin.accent,
                 )
+                Spacer(Modifier.width(7.dp))
             }
+            Text(
+                if (busy) "正在写…" else "补写第 ${nextMissing + 1} 步",
+                fontSize = skin.fs(12.5f),
+                color = if (busy) skin.sub else skin.accent,
+            )
         }
     }
 }
@@ -717,6 +803,7 @@ private fun StepBody(
     onReview: () -> Unit,
     onRetry: () -> Unit,
     dx: Float,
+    contentPad: PaddingValues = PaddingValues(0.dp),
     modifier: Modifier = Modifier,
 ) {
     val skin = LocalSkin.current
@@ -737,6 +824,9 @@ private fun StepBody(
                 .offset { IntOffset(dx.roundToInt(), 0) }
                 .verticalScroll(scroll)
                 .padding(horizontal = 20.dp)
+                // 上下栏是浮着的，正文得从它们下面钻过去：留白加倍率滚动，
+                // 顶栏那一块不占死，滑到底时上一节还能在最上面露一截。
+                .padding(contentPad)
         ) {
         Spacer(Modifier.height(20.dp))
         if (state.finished && !state.isDoc) {
@@ -849,15 +939,8 @@ private fun StepBottomBar(
     // 两个键看着像来自两套设计。
     val keyShape = if (skin.pillChoices) CircleShape else RoundedCornerShape(skin.radiusCard)
 
-    Column(Modifier.background(skin.bg)) {
-        if (skin.style != UiStyle.MATERIAL) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(skin.line)
-            )
-        }
+    // 不再铺一条底色：栏只由按键本身构成，空处让正文透出来。
+    Column(Modifier.fillMaxWidth()) {
         // 符号条贴着底栏：输入框就在上面，手不用在屏幕上下两头来回跑。
         if (showSymbols) {
             SymbolStrip(
@@ -877,7 +960,7 @@ private fun StepBottomBar(
                 icon = Icons.Rounded.ChevronLeft,
                 label = "上一步",
                 enabled = canPrev,
-                primary = false,
+                tone = KeyTone.ACCENT,
                 shape = keyShape,
                 onClick = onPrev,
             )
@@ -887,7 +970,7 @@ private fun StepBottomBar(
                     icon = Icons.Rounded.Lightbulb,
                     label = "提示",
                     enabled = state.progress.hintsShown < 3,
-                    primary = false,
+                    tone = KeyTone.QUIET,
                     shape = keyShape,
                     onClick = onHint,
                 )
@@ -898,7 +981,7 @@ private fun StepBottomBar(
                     icon = Icons.AutoMirrored.Rounded.Chat,
                     label = "追问",
                     enabled = true,
-                    primary = false,
+                    tone = KeyTone.QUIET,
                     shape = keyShape,
                     onClick = onAsk,
                 )
@@ -908,7 +991,7 @@ private fun StepBottomBar(
                 icon = if (isLast) Icons.Rounded.Check else Icons.Rounded.ChevronRight,
                 label = if (isLast) "完成" else "下一步",
                 enabled = canNext,
-                primary = true,
+                tone = KeyTone.PRIMARY,
                 shape = keyShape,
                 onClick = onNext,
             )
@@ -916,23 +999,35 @@ private fun StepBottomBar(
     }
 }
 
-/** 底栏按键。[primary] 只改填充色，几何尺寸和形状一律跟随底栏，两个方向键才像一对。 */
+/** 底栏按键的三种身份：主行动、同色但收一档的方向键、只做陪衬的辅助键。 */
+private enum class KeyTone { PRIMARY, ACCENT, QUIET }
+
+/**
+ * 底栏按键。
+ *
+ * 前进后退都用同一支强调色——一个是右箭头一个是左箭头，本来就该是一对；
+ * 往回的略淡一档，因为「继续」才是这里的主线。提示 / 追问只是陪衬，用中性底片。
+ */
 @Composable
 private fun BarKey(
     icon: ImageVector,
     label: String,
     enabled: Boolean,
-    primary: Boolean,
+    tone: KeyTone,
     shape: Shape,
     onClick: () -> Unit,
 ) {
     val skin = LocalSkin.current
-    val background = if (primary && enabled) skin.accent else skin.codeBg
+    val background = when {
+        !enabled -> skin.bg.copy(alpha = 0.55f)
+        tone == KeyTone.PRIMARY -> skin.accent
+        tone == KeyTone.ACCENT -> skin.accent.copy(alpha = 0.62f)
+        else -> skin.bg.copy(alpha = 0.72f)
+    }
     val tint = when {
-        primary && enabled -> skin.onAccent
-        !enabled -> skin.line
-        primary -> skin.accent
-        else -> skin.sub
+        !enabled -> skin.sub.copy(alpha = 0.45f)
+        tone == KeyTone.QUIET -> skin.sub
+        else -> skin.onAccent
     }
     Box(
         Modifier
@@ -950,6 +1045,8 @@ private fun Segments(total: Int, current: Int, skin: Skin, onClick: () -> Unit) 
     Row(
         Modifier
             .fillMaxWidth()
+            // 只有十来像素高的一条：够看出读到哪，又不至于在正文上糊一道白。
+            .background(skin.bg.copy(alpha = 0.78f))
             .clickable(onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
