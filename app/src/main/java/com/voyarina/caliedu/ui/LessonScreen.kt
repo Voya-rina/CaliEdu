@@ -101,6 +101,9 @@ enum class ExportKind { MARKDOWN, PDF, COPY, PLAY }
 @Composable
 fun LessonScreen(
     state: UiState,
+    draft: String,
+    askInput: String,
+    askPartial: String,
     onBack: () -> Unit,
     onSubmit: (String) -> Unit,
     onDraft: (String) -> Unit,
@@ -136,10 +139,11 @@ fun LessonScreen(
     // 答题框的选区要和底栏的符号条共用：符号要插在光标处，String 拿不到光标。
     val question = state.content?.question
     val typing = question?.kind == "short" || question?.kind == "checklist"
-    var field by remember(state.recordId, state.progress.idx) { mutableStateOf(TextFieldValue(state.draft)) }
+    var field by remember(state.recordId, state.progress.idx) { mutableStateOf(TextFieldValue(draft)) }
     var focused by remember(state.recordId, state.progress.idx) { mutableStateOf(false) }
-    LaunchedEffect(state.draft) {
-        if (field.text != state.draft) field = TextFieldValue(state.draft, TextRange(state.draft.length))
+    // 旋转重建后把 VM 里留着的草稿灌回来。
+    LaunchedEffect(draft) {
+        if (field.text != draft) field = TextFieldValue(draft, TextRange(draft.length))
     }
 
     // 翻页：整块正文跟着手指横移，滑出去之后才换内容，再从另一侧滑回来。
@@ -385,6 +389,7 @@ fun LessonScreen(
             ) {
                 StepBody(
                     state = state,
+                    draft = draft,
                     track = track,
                     field = field,
                     onField = { value ->
@@ -424,8 +429,8 @@ fun LessonScreen(
         AskSheet(
             stepTitle = brief?.title.orEmpty(),
             messages = state.askMessages,
-            partial = state.askPartial,
-            input = state.askInput,
+            partial = askPartial,
+            input = askInput,
             asking = state.asking,
             onInput = onAskInput,
             onSend = onAskSend,
@@ -701,6 +706,7 @@ private fun ReadToolbar(state: UiState, onGenerate: (Int) -> Unit) {
 @Composable
 private fun StepBody(
     state: UiState,
+    draft: String,
     track: Track,
     field: TextFieldValue,
     onField: (TextFieldValue) -> Unit,
@@ -764,7 +770,7 @@ private fun StepBody(
                     onPick = onSubmit,
                     onField = onField,
                     onFocus = onFocus,
-                    onSubmit = { onSubmit(state.draft) },
+                    onSubmit = { onSubmit(draft) },
                     skin = skin,
                 )
                 state.feedback?.let { feedback ->

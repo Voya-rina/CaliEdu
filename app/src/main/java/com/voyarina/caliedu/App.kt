@@ -145,6 +145,7 @@ fun CaliEduApp(
                     when (screen) {
                         Screen.HOME -> HomeScreen(
                             state = state,
+                            input = vm.input,
                             onInput = vm::onInput,
                             onStart = vm::start,
                             onReview = vm::startReview,
@@ -198,6 +199,7 @@ fun CaliEduApp(
 
                         Screen.MODEL -> ModelScreen(
                             settings = state.settings,
+                            usage = state.usage,
                             onSave = vm::updateSettings,
                             onBack = { vm.back() },
                         )
@@ -222,6 +224,9 @@ fun CaliEduApp(
 
                         Screen.LESSON -> LessonScreen(
                             state = state,
+                            draft = vm.draft,
+                            askInput = vm.askInput,
+                            askPartial = vm.askPartial,
                             onBack = { vm.back() },
                             onSubmit = vm::submit,
                             onDraft = vm::onDraft,
@@ -237,7 +242,7 @@ fun CaliEduApp(
                             onAskOpen = vm::openAsk,
                             onAskClose = vm::closeAsk,
                             onAskInput = vm::onAskInput,
-                            onAskSend = { vm.ask(state.askInput) },
+                            onAskSend = vm::sendAsk,
                             onScale = vm::setTextScale,
                             onScaleCommit = vm::commitTextScale,
                             onReadAt = vm::noteReadingAt,
@@ -302,7 +307,7 @@ fun CaliEduApp(
         }
 
         if (state.loading != null && relay == null) {
-            LoadingOverlay(state.loading, state.seconds, vm::cancel)
+            LoadingOverlay(state.loading, vm.seconds, vm::cancel)
         }
         state.error?.let { message -> ErrorBanner(message, vm::dismissError) }
         state.toast?.let { message -> ToastBanner(message, vm::clearToast) }

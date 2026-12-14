@@ -1,4 +1,5 @@
 package com.voyarina.caliedu.data
+import androidx.compose.runtime.Immutable
 
 import android.content.Context
 import androidx.datastore.core.DataStore
@@ -6,8 +7,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.voyarina.caliedu.llm.DayUsage
 import com.voyarina.caliedu.ui.UiStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -42,6 +45,7 @@ enum class ThemeMode(val key: String, val label: String) {
     }
 }
 
+@Immutable
 data class LlmSettings(
     val baseUrl: String = "https://api.deepseek.com/v1",
     val apiKey: String = "",
@@ -219,5 +223,28 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveLibrary(library: PdfLibrary) {
         context.dataStore.edit { p -> p[keyLibrary] = Json.encodeToString(library) }
+    }
+
+    private val keyUsageDay = stringPreferencesKey("usage_day")
+    private val keyUsageReq = longPreferencesKey("usage_requests")
+    private val keyUsageIn = longPreferencesKey("usage_prompt")
+    private val keyUsageOut = longPreferencesKey("usage_completion")
+
+    val usageFlow: Flow<DayUsage> = context.dataStore.data.map { p ->
+        DayUsage(
+            day = p[keyUsageDay] ?: "",
+            requests = p[keyUsageReq] ?: 0L,
+            prompt = p[keyUsageIn] ?: 0L,
+            completion = p[keyUsageOut] ?: 0L,
+        )
+    }
+
+    suspend fun saveUsage(usage: DayUsage) {
+        context.dataStore.edit { p ->
+            p[keyUsageDay] = usage.day
+            p[keyUsageReq] = usage.requests
+            p[keyUsageIn] = usage.prompt
+            p[keyUsageOut] = usage.completion
+        }
     }
 }

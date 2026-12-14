@@ -1,8 +1,10 @@
 package com.voyarina.caliedu.model
+import androidx.compose.runtime.Immutable
 
 import kotlinx.serialization.Serializable
 
 @Serializable
+@Immutable
 data class LessonPlan(
     val title: String = "",
     val kind: String = "general",
@@ -15,6 +17,7 @@ data class LessonPlan(
 )
 
 @Serializable
+@Immutable
 data class StepBrief(
     val n: Int = 0,
     val title: String = "",
@@ -24,6 +27,7 @@ data class StepBrief(
 )
 
 @Serializable
+@Immutable
 data class StepContent(
     val n: Int = 0,
     val blocks: List<Block> = emptyList(),
@@ -34,12 +38,14 @@ data class StepContent(
 )
 
 @Serializable
+@Immutable
 data class Block(
     val depth: String = "core",
     val md: String = "",
 )
 
 @Serializable
+@Immutable
 data class Question(
     val prompt: String = "",
     val kind: String = "choice",
@@ -50,6 +56,7 @@ data class Question(
 )
 
 @Serializable
+@Immutable
 data class Choice(
     val label: String = "",
     val value: String = "",

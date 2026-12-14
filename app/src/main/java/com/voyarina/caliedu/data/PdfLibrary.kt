@@ -1,4 +1,5 @@
 package com.voyarina.caliedu.data
+import androidx.compose.runtime.Immutable
 
 import android.content.Context
 import android.net.Uri
@@ -47,6 +48,7 @@ data class PdfItem(
  * 两者分开存：重新扫描文件夹时不能把单独挑的那些冲掉。
  */
 @Serializable
+@Immutable
 data class PdfLibrary(
     val treeUri: String = "",
     val folderName: String = "",

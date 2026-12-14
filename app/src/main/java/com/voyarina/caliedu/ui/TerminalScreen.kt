@@ -31,6 +31,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,9 +60,14 @@ fun TerminalScreen(onBack: () -> Unit) {
     val available = remember { PyRunner.available(context) }
     val reason = remember { if (available) "" else PyRunner.reason() }
 
-    val lines = remember { mutableStateListOf<TermLine>() }
-    var input by remember { mutableStateOf("") }
-    var running by remember { mutableStateOf(false) }
+    var lines by rememberSaveable(
+        stateSaver = listSaver<List<TermLine>, List<String>>(
+            save = { rows -> rows.map { listOf(it.code, it.output, it.ok.toString(), it.busy.toString()) } },
+            restore = { rows -> rows.map { TermLine(it[0], it[1], it[2].toBoolean(), it[3].toBoolean()) } },
+        )
+    ) { mutableStateOf(listOf<TermLine>()) }
+    var input by rememberSaveable { mutableStateOf("") }
+    var running by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(lines.size) {
@@ -75,10 +82,10 @@ fun TerminalScreen(onBack: () -> Unit) {
             input = ""
             running = true
             val index = lines.size
-            lines += TermLine(code, "", true, busy = true)
+            lines = lines + TermLine(code, "", true, busy = true)
             scope.launch {
                 val r = PyRunner.repl(context, code)
-                lines[index] = TermLine(code, r.output, r.ok)
+                lines = lines.toMutableList().also { it[index] = TermLine(code, r.output, r.ok) }
                 running = false
             }
         }
@@ -120,7 +127,7 @@ fun TerminalScreen(onBack: () -> Unit) {
                     .size(34.dp)
                     .clickable(enabled = lines.isNotEmpty()) {
                         scope.launch { PyRunner.clearSession(context) }
-                        lines.clear()
+                        lines = emptyList()
                     },
                 contentAlignment = Alignment.Center,
             ) {

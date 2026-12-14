@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -40,8 +42,10 @@ import com.voyarina.caliedu.data.ThemeMode
 import com.voyarina.caliedu.data.withoutMistake
 import com.voyarina.caliedu.data.withoutMistakes
 import com.voyarina.caliedu.llm.ChatException
+import com.voyarina.caliedu.llm.DayUsage
 import com.voyarina.caliedu.llm.LessonGenerator
 import com.voyarina.caliedu.llm.RelayBroker
+import com.voyarina.caliedu.llm.UsageMeter
 import com.voyarina.caliedu.model.Block
 import com.voyarina.caliedu.model.Choice
 import com.voyarina.caliedu.model.LessonPlan
@@ -111,9 +115,11 @@ private data class QuizItem(
 /** 接力模式一批写几步。再多，单次输出就容易在 4k token 处被截断。 */
 private const val RELAY_BATCH_STEPS = 6
 
+@Immutable
 data class Feedback(val verdict: Verdict, val text: String)
 
 /** 追问里的一条消息。 */
+@Immutable
 data class AskMessage(val fromUser: Boolean, val text: String)
 
 /**
@@ -133,17 +139,15 @@ data class ReviewItem(
     val at: Long,
 )
 
+@Immutable
 data class UiState(
     val screen: Screen = Screen.HOME,
-    val input: String = "",
     val plan: LessonPlan? = null,
     val contents: Map<Int, StepContent> = emptyMap(),
     val progress: Progress = Progress(),
     val loading: String? = null,
-    val seconds: Int = 0,
     val error: String? = null,
     val feedback: Feedback? = null,
-    val draft: String = "",
     val notes: String = "",
     val offline: Boolean = false,
     val finished: Boolean = false,
@@ -159,6 +163,7 @@ data class UiState(
     val reviewResume: Int = 0,
     val reviewPassed: Set<Int> = emptySet(),
     val settings: LlmSettings = LlmSettings(),
+    val usage: DayUsage = DayUsage(),
     val style: UiStyle = UiStyle.PRINT,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val records: List<LessonRecord> = emptyList(),
@@ -184,9 +189,7 @@ data class UiState(
     val mistakes: List<Mistake> = emptyList(),
     val askOpen: Boolean = false,
     val askMessages: List<AskMessage> = emptyList(),
-    val askInput: String = "",
     val asking: Boolean = false,
-    val askPartial: String = "",
     val recordsTab: Int = 0,
     /** 记录页选中的一级分类。放在这里，切到别的页面再回来不会被重置。 */
     val recordsFilter: String = "",
@@ -257,6 +260,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var state by mutableStateOf(UiState())
         private set
 
+    // 高频输入单独放：input / draft / askInput 每次按键、seconds 每秒、askPartial 流式每 70ms
+    // 都要变一次。留在 UiState 里，一次 copy 就把整棵 UI 树推着重组一遍。
+    var input by mutableStateOf("")
+        private set
+    var draft by mutableStateOf("")
+        private set
+    var askInput by mutableStateOf("")
+        private set
+    var askPartial by mutableStateOf("")
+        private set
+    var seconds by mutableIntStateOf(0)
+        private set
+
     private fun switchLesson() {
         lessonSeq++
         inflight.values.forEach { it.cancel() }
@@ -319,6 +335,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             broker.pending.collect { pending -> state = state.copy(relay = pending) }
         }
+        // 用量：先把 DataStore 存档灌进 UsageMeter（只认今天的），之后每次变动都存回去。
+        viewModelScope.launch {
+            store.usageFlow.collect { saved -> UsageMeter.init(saved) }
+        }
+        viewModelScope.launch {
+            var last: DayUsage? = null
+            UsageMeter.today.collect { usage ->
+                state = state.copy(usage = usage)
+                if (usage != last) {
+                    last = usage
+                    runCatching { store.saveUsage(usage) }
+                }
+            }
+        }
         refreshRecords()
     }
 
@@ -368,7 +398,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onInput(text: String) {
-        state = state.copy(input = text, error = null)
+        input = text
+        state = state.copy(error = null)
     }
 
     fun go(screen: Screen) {
@@ -443,14 +474,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 lessonReturn = Screen.HOME,
                 // 退出时把加载态一并按死：不让「正在读题」跟着回到首页。
                 loading = null,
-                seconds = 0,
                 // 追问是盖在上面的弹层，退出时必须收起；其余一概留给动画。
                 askOpen = false,
                 asking = false,
                 askMessages = emptyList(),
-                askInput = "",
-                askPartial = "",
             )
+            seconds = 0
+            askInput = ""
+            askPartial = ""
             refreshRecords()
             true
         }
@@ -713,9 +744,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         state = state.copy(
             libraryBusy = false,
             screen = Screen.HOME,
-            input = kept,
             error = null,
         )
+        input = kept
         val extra = if (text.length > kept.length) "，只填了前 $MAX_IMPORT_CHARS 字" else ""
         toast("从「${item.name}」取了 ${text.length} 字$extra")
     }
@@ -747,6 +778,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             updatedAt = now,
             plan = sample.plan,
         )
+        draft = ""
         state = state.copy(
             plan = sample.plan,
             contents = sample.contents,
@@ -754,7 +786,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             offline = true,
             progress = Progress(),
             feedback = null,
-            draft = "",
             notes = "",
             finished = false,
             reviewing = false,
@@ -827,6 +858,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             mark = mark,
             uri = uri,
         )
+        draft = ""
         state = state.copy(
             plan = doc.plan,
             contents = doc.contents,
@@ -834,7 +866,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             offline = true,
             progress = Progress(),
             feedback = null,
-            draft = "",
             notes = "",
             finished = false,
             reviewing = false,
@@ -1143,6 +1174,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             contents = contents,
         )
         endLoading()
+        draft = ""
         state = state.copy(
             plan = plan,
             contents = contents,
@@ -1150,7 +1182,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             offline = false,
             progress = Progress(),
             feedback = null,
-            draft = "",
             notes = "",
             finished = false,
             reviewing = false,
@@ -1176,14 +1207,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun start(track: Track? = null) {
-        val raw = state.input.trim()
+        val raw = input.trim()
         if (raw.isBlank()) {
             state = state.copy(error = "先粘一道题，或者一段代码。")
             return
         }
         val text = if (raw.length > MAX_INPUT_CHARS) {
             val cut = raw.take(MAX_INPUT_CHARS)
-            state = state.copy(input = cut)
+            input = cut
             toast("题面 ${raw.length} 字，只取了前 $MAX_INPUT_CHARS 字")
             cut
         } else {
@@ -1222,6 +1253,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             updatedAt = now,
             plan = plan,
         )
+        draft = ""
         state = state.copy(
             plan = plan,
             // 必须清空：从「练一道同类的」进来时，上一课的 contents 还在，
@@ -1231,7 +1263,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             offline = false,
             progress = Progress(),
             feedback = null,
-            draft = "",
             notes = "",
             finished = false,
             readingAt = -1,
@@ -1247,9 +1278,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             askOpen = false,
             asking = false,
             askMessages = emptyList(),
-            askInput = "",
-            askPartial = "",
         )
+        askInput = ""
+        askPartial = ""
         saveRecord(record)
         endLoading()
         // loadStep 开头会 work?.cancel()；此刻 work 就是正在跑的这一条，先摘掉它。
@@ -1345,12 +1376,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 走完的课点目录跳进来，是回看，不是把这一课重新打开：
         // 已过的步全给上，题目不再要求作答，记录也保持「已完成」。
         val reviewing = state.reviewing || state.finished
+        draft = ""
         state = state.copy(
             progress = Progress(idx = index),
             // 讲义只有一条进度：逐步翻到第几节，通读也停在那一节。
             readingAt = if (state.isDoc) index else state.readingAt,
             feedback = null,
-            draft = "",
             finished = false,
             reviewing = reviewing,
             passed = if (reviewing && state.passed.size < plan.steps.size) {
@@ -1361,9 +1392,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             askOpen = false,
             asking = false,
             askMessages = emptyList(),
-            askInput = "",
-            askPartial = "",
         )
+        askInput = ""
+        askPartial = ""
         // 回看只是翻着看，游标不能跟着走。
         if (!state.reviewing) persist()
         val brief = plan.steps[index]
@@ -1500,11 +1531,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val idx = state.progress.idx
         // 同一个关口只记一次：翻回来重答不会把「答对」累加。
         val already = state.progress.canAdvance || idx in state.passed
+        draft = value
         state = state.copy(
             progress = state.progress.correct(),
             passed = state.passed + idx,
             feedback = Feedback(Verdict.CORRECT, reply.ifBlank { "对。" }),
-            draft = value,
             solved = if (already) state.solved else state.solved + 1,
             // 这一步之前错过，现在答对了：订正，并把下次复习往后推一档。
             mistakes = state.mistakes.map {
@@ -1537,13 +1568,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             answer = content.question.answer.ifBlank { content.question.expect },
             at = System.currentTimeMillis(),
         )
+        draft = value
         state = state.copy(
             progress = progressed,
             // 连错三次把答案给出来，这一步就算过去了；否则离开再回来还得再错三次。
             passed = if (progressed.revealed) state.passed + state.progress.idx else state.passed,
             // 公布答案不等于答对。用中性色，别让学生以为自己做对了。
             feedback = Feedback(if (progressed.revealed) Verdict.PARTIAL else verdict, text),
-            draft = value,
             notes = state.notes + "第 ${state.progress.idx + 1} 步答错：$value\n",
             wrongs = state.wrongs + 1,
             mistakes = if (duplicate) state.mistakes else (state.mistakes + mistake).takeLast(80),
@@ -1577,7 +1608,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onDraft(text: String) {
-        state = state.copy(draft = text)
+        draft = text
     }
 
     fun next() {
@@ -1628,9 +1659,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             reviewPassed = state.passed,
             progress = Progress(idx = 0),
             passed = plan.steps.indices.toSet(),
-            draft = "",
             feedback = null,
         )
+        draft = ""
         // 这里不落盘：游标刚被归零，写下去记录页的进度条就当没学过。
     }
 
@@ -1641,17 +1672,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             state = state.copy(error = "追问需要直连模型。手动接力模式下每问一句都要人工转一趟，不划算。")
             return
         }
-        state = state.copy(askOpen = true, askPartial = "")
+        askPartial = ""
+        state = state.copy(askOpen = true)
     }
 
     fun closeAsk() {
         askWork?.cancel()
         askWork = null
-        state = state.copy(askOpen = false, asking = false, askPartial = "")
+        askPartial = ""
+        state = state.copy(askOpen = false, asking = false)
     }
 
     fun onAskInput(text: String) {
-        state = state.copy(askInput = text)
+        askInput = text
+    }
+
+    /** 输入框的发送键。App.kt 传的是方法引用，读当前 askInput 就不用每次重组都重建闭包。 */
+    fun sendAsk() {
+        ask(askInput)
     }
 
     fun ask(question: String) {
@@ -1663,11 +1701,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val history = state.askMessages.map { (if (it.fromUser) "user" else "assistant") to it.text }
         val stepMd = content?.blocks?.joinToString("\n\n") { it.md }.orEmpty()
 
+        askInput = ""
+        askPartial = ""
         state = state.copy(
             askMessages = state.askMessages + AskMessage(true, text),
-            askInput = "",
             asking = true,
-            askPartial = "",
         )
         askWork?.cancel()
         askWork = viewModelScope.launch {
@@ -1683,23 +1721,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     acc.append(delta)
                     val now = System.currentTimeMillis()
                     // 每个 token 都刷一次 UI 会卡；攒到 70ms 再推一次。
-                    // 回调跑在 IO 线程，state 是 Compose snapshot，写回要回主线程。
+                    // 回调跑在 IO 线程，写回要回主线程。
                     if (now - lastPush > 70) {
                         lastPush = now
-                        viewModelScope.launch { state = state.copy(askPartial = acc.toString()) }
+                        viewModelScope.launch { askPartial = acc.toString() }
                     }
                 }
+                askPartial = ""
                 state = state.copy(
                     askMessages = state.askMessages + AskMessage(false, acc.toString().trim()),
                     asking = false,
-                    askPartial = "",
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                askPartial = ""
                 state = state.copy(
                     asking = false,
-                    askPartial = "",
                     askMessages = state.askMessages + AskMessage(false, "没答上来：${e.message ?: e::class.simpleName}"),
                 )
             }
@@ -1842,6 +1880,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             record.contents
         }
+        draft = ""
         state = state.copy(
             plan = record.plan,
             contents = restored,
@@ -1854,7 +1893,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     .coerceIn(0, maxOf(0, record.plan.steps.lastIndex))
             ),
             feedback = null,
-            draft = "",
             notes = "",
             // 讲义即使标了「已读完」也直接回到正文；完结屏只对有问答的课程有意义。
             finished = if (record.isDoc) false else record.finished,
@@ -1872,8 +1910,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             askOpen = false,
             asking = false,
             askMessages = emptyList(),
-            askInput = "",
-            askPartial = "",
             passed = when {
                 record.passed.isNotEmpty() -> record.passed.toSet()
                 // 旧记录只有 cursor：走到第 N 步，就当前面都过了，不然一打开全是没答的。
@@ -1882,6 +1918,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 else -> emptySet()
             },
         )
+        askInput = ""
+        askPartial = ""
     }
 
     /**
@@ -2126,12 +2164,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun beginLoading(label: String) {
-        state = state.copy(loading = label, seconds = 0, error = null)
+        seconds = 0
+        state = state.copy(loading = label, error = null)
         ticker?.cancel()
         ticker = viewModelScope.launch {
             while (isActive) {
                 delay(1000)
-                state = state.copy(seconds = state.seconds + 1)
+                seconds += 1
             }
         }
     }

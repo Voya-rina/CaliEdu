@@ -70,6 +70,7 @@ import com.voyarina.caliedu.data.Stats
 @Composable
 fun HomeScreen(
     state: UiState,
+    input: String,
     onInput: (String) -> Unit,
     onStart: (Track) -> Unit,
     onReview: () -> Unit,
@@ -79,7 +80,7 @@ fun HomeScreen(
 ) {
     val skin = LocalSkin.current
     val cardShape = remember(skin) { RoundedCornerShape(skin.radiusCard) }
-    val ready = state.input.isNotBlank()
+    val ready = input.isNotBlank()
     val clipboard = LocalClipboardManager.current
 
     // 连续天数与「该复习几条」都随日期变，只按记录缓存会跨天不刷新。
@@ -101,8 +102,8 @@ fun HomeScreen(
     var typeOpen by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-    val route = remember(state.input) {
-        if (state.input.isBlank()) null else TrackDetector.detect(state.input)
+    val route = remember(input) {
+        if (input.isBlank()) null else TrackDetector.detect(input)
     }
 
     // 一道题的源码动辄几千行，粘进手机很不现实，给一个文件口子。
@@ -164,7 +165,7 @@ fun HomeScreen(
                     if (skin.borderWidth > 0.dp) base.border(skin.borderWidth, skin.line, cardShape) else base
                 }
         ) {
-            if (state.input.isEmpty() && !focused) {
+            if (input.isEmpty() && !focused) {
                 // 空态不放废话：三个台阶，说明这 App 干的是「把题拆成台阶」。
                 // 聚焦后收起，否则光标在左上角、提示语在屏幕中间，像两套东西。
                 Column(
@@ -183,7 +184,7 @@ fun HomeScreen(
             }
 
             BasicTextField(
-                value = state.input,
+                value = input,
                 onValueChange = onInput,
                 textStyle = TextStyle(fontSize = skin.bodySize, lineHeight = skin.bodyLine, color = skin.text),
                 cursorBrush = SolidColor(skin.accent),
@@ -218,7 +219,7 @@ fun HomeScreen(
                         modifier = Modifier.size(skin.ui(17f)),
                     )
                 }
-                if (state.input.isNotEmpty()) {
+                if (input.isNotEmpty()) {
                     Spacer(Modifier.width(6.dp))
                     Box(
                         Modifier

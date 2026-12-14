@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voyarina.caliedu.data.ChannelMode
 import com.voyarina.caliedu.data.LlmSettings
+import com.voyarina.caliedu.llm.DayUsage
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.delay
 
 private data class Preset(val name: String, val base: String, val model: String)
@@ -61,17 +63,17 @@ private val presets = listOf(
  * 所以没有「保存」按钮。
  */
 @Composable
-fun ModelScreen(settings: LlmSettings, onSave: (LlmSettings) -> Unit, onBack: () -> Unit) {
+fun ModelScreen(settings: LlmSettings, usage: DayUsage, onSave: (LlmSettings) -> Unit, onBack: () -> Unit) {
     val skin = LocalSkin.current
-    var base by remember { mutableStateOf(settings.baseUrl) }
-    var model by remember { mutableStateOf(settings.model) }
+    var base by rememberSaveable { mutableStateOf(settings.baseUrl) }
+    var model by rememberSaveable { mutableStateOf(settings.model) }
     // 直接把已存的 Key 填进来（密码框显示成点）。
     // 原来留空表示「不改」，于是「清除 Key」之后按返回又会把旧的写回去——
     // 用户以为清掉了，其实没有。
-    var key by remember { mutableStateOf(settings.apiKey) }
-    var mode by remember { mutableStateOf(settings.mode) }
-    var grade by remember { mutableStateOf(settings.autoGrade) }
-    var runCode by remember { mutableStateOf(settings.runCode) }
+    var key by rememberSaveable { mutableStateOf(settings.apiKey) }
+    var mode by rememberSaveable { mutableStateOf(settings.mode) }
+    var grade by rememberSaveable { mutableStateOf(settings.autoGrade) }
+    var runCode by rememberSaveable { mutableStateOf(settings.runCode) }
 
     fun snapshot() = LlmSettings(
         baseUrl = base.trim(),
@@ -215,9 +217,41 @@ fun ModelScreen(settings: LlmSettings, onSave: (LlmSettings) -> Unit, onBack: ()
                 enabled = true,
                 onChange = { runCode = it },
             )
+            if (usage.requests > 0) {
+                Spacer(Modifier.height(28.dp))
+                UsageStrip(usage, skin)
+            }
             Spacer(Modifier.height(28.dp))
         }
     }
+}
+
+/** 今日直连用量：usage 来自响应体，流式请求只知道次数。 */
+@Composable
+private fun UsageStrip(usage: DayUsage, skin: Skin) {
+    val shape = RoundedCornerShape(skin.radiusCard)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(skin.surface, shape)
+            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+            .padding(15.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("今日用量", fontSize = skin.smallSize, fontWeight = FontWeight.Medium, color = skin.text)
+        Text(
+            "${usage.requests} 次 · 输入 ${formatTokens(usage.prompt)} · 输出 ${formatTokens(usage.completion)}",
+            fontSize = skin.smallSize,
+            color = skin.sub,
+        )
+    }
+}
+
+private fun formatTokens(n: Long): String = when {
+    n >= 1_000_000 -> "%.1fM".format(n / 1_000_000.0)
+    n >= 1_000 -> "%.1fk".format(n / 1_000.0)
+    else -> n.toString()
 }
 
 /** 接力模式不需要任何 Key，这段把流程讲清楚就够。 */

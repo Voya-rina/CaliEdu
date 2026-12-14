@@ -9,6 +9,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -98,6 +99,14 @@ class OpenAiChatClient(private val settings: LlmSettings) : ChatChannel {
         return if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
     }
 
+    /** usage: {prompt_tokens, completion_tokens}。各家兼容实现大多带；没有就当 0，次数照记。 */
+    private fun JsonObject.usageOrNull(): Pair<Long, Long>? {
+        val usage = this["usage"]?.jsonObject ?: return null
+        val prompt = usage["prompt_tokens"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+        val completion = usage["completion_tokens"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+        return prompt to completion
+    }
+
     /**
      * Key 是明文放进 Authorization 头的。
      *
@@ -179,6 +188,7 @@ class OpenAiChatClient(private val settings: LlmSettings) : ChatChannel {
                 if (!response.isSuccessful) {
                     throw ChatException(httpMessage(response.code, runCatching { response.body?.string() }.getOrNull().orEmpty()))
                 }
+                UsageMeter.add(0, 0)
                 val source = response.body?.source() ?: throw ChatException("服务器没有返回内容。")
                 val out = StringBuilder()
                 while (currentCoroutineContext().isActive) {
@@ -207,6 +217,7 @@ class OpenAiChatClient(private val settings: LlmSettings) : ChatChannel {
         val body = callWithRetry(request)
         val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
             ?: throw ChatException("接口返回的不是 JSON：${body.take(120)}")
+        root.usageOrNull()?.let { UsageMeter.add(it.first, it.second) }
         val choice = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
         val content = choice?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.content
         val reasoning = choice?.get("message")?.jsonObject?.get("reasoning_content")?.jsonPrimitive?.content

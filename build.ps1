@@ -475,22 +475,8 @@ function Invoke-Install {
     if ($BuildFirst) {
         Step '4/5' ("编译 {0} 包" -f $Channel)
         Say ''
-        # [修复] 构建段支持 -Clean
-        if ($Clean) {
-            Step 'clean'
-            & (Join-Path $Root 'gradlew.bat') 'clean' '--console=plain'
-            if ($LASTEXITCODE -ne 0) {
-                Say ''
-                Say '  [X] clean 失败' 'Red'
-                Finish 1
-            }
-        }
-        & (Join-Path $Root 'gradlew.bat') $Tasks[$Channel] '--console=plain'
-        if ($LASTEXITCODE -ne 0) {
-            Say ''
-            Say '  [X] 编译失败' 'Red'
-            Finish 1
-        }
+        # 与 Invoke-Build 共用同一段 clean + gradlew，别再复制一份。
+        Invoke-Build -Channel $Channel
     }
     else {
         Step '4/5' '跳过编译'

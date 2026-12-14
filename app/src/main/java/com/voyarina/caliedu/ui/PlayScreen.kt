@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,8 +58,8 @@ fun PlayScreen(initial: String, title: String, onBack: () -> Unit) {
     val available = remember { PyRunner.available(context) }
     val reason = remember { if (available) "" else PyRunner.reason() }
 
-    var code by remember { mutableStateOf(initial.ifBlank { "print('hello')\n" }) }
-    var running by remember { mutableStateOf(false) }
+    var code by rememberSaveable { mutableStateOf(initial.ifBlank { "print('hello')\n" }) }
+    var running by rememberSaveable { mutableStateOf(false) }
     var result by remember { mutableStateOf<RunResult?>(null) }
 
     Column(

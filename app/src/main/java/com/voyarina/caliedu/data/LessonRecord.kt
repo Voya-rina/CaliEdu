@@ -1,4 +1,5 @@
 package com.voyarina.caliedu.data
+import androidx.compose.runtime.Immutable
 
 import com.voyarina.caliedu.model.LessonPlan
 import com.voyarina.caliedu.model.StepContent
@@ -11,6 +12,7 @@ import kotlinx.serialization.Serializable
  * 也让断网时还能把已经生成的步骤读完。
  */
 @Serializable
+@Immutable
 data class LessonRecord(
     val id: String = "",
     val title: String = "",
@@ -96,6 +98,7 @@ fun LessonRecord.withoutMistakes(): LessonRecord =
  * 只存"错了几次"的数字是没法复习的。
  */
 @Serializable
+@Immutable
 data class Mistake(
     val step: Int = 0,
     val title: String = "",
@@ -112,6 +115,7 @@ data class Mistake(
 )
 
 /** 记录页顶部的汇总。全部由本地记录算出来，不联网。 */
+@Immutable
 data class StudyStats(
     val lessons: Int = 0,
     val finished: Int = 0,
@@ -125,9 +129,11 @@ data class StudyStats(
     val accuracy: Float get() = if (solved + wrongs == 0) 0f else solved.toFloat() / (solved + wrongs)
 }
 
+@Immutable
 data class WeakPoint(val name: String, val wrongs: Int)
 
 /** 一个知识点的掌握度。分母是这一课的总答题数，按知识点平摊。 */
+@Immutable
 data class Mastery(val name: String, val solved: Int, val wrongs: Int) {
     val total: Int get() = solved + wrongs
     val ratio: Float get() = if (total == 0) 0f else solved.toFloat() / total
