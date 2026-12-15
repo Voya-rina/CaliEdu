@@ -358,8 +358,8 @@ object MdLesson {
                     val name = head.text.ifBlank { "第 ${outline.size + 1} 部分" }
                     groups += head.level to name
                     outline += OutlineNode(name, groups.size - 1, sections.size, group = true)
-                    // 组标题本身留在正文里：它正是这一章第一页最上面的那行字。
-                    pending += lines[i]
+                    // 组标题不当正文：塞进正文的话，它会印在第一个小标题的下面，
+                    // 看着像「第 7 章」属于 7.1。章名改由通读页的章首提示渲染在节标题上方。
                 }
 
                 else -> if (title != null) body += lines[i] else pending += lines[i]

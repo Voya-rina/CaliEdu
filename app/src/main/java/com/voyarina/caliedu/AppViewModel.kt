@@ -1762,9 +1762,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 做题课的通读位置单独记，不能因为翻了两页就把「做到第几步」推走。
         val moveCursor = state.isDoc && at != state.progress.idx
         if (at == state.readingAt && !moveCursor) return
+        // 通读翻到哪一节就算读过哪一节：目录里这一节和整章才会变色
+        val seen = if (state.isDoc && at !in state.passed) state.passed + at else state.passed
         state = state.copy(
             readingAt = at,
             progress = if (state.isDoc) Progress(idx = at) else state.progress,
+            passed = seen,
         )
         persist()
     }

@@ -4,6 +4,8 @@ import com.voyarina.caliedu.data.LessonRecord
 import com.voyarina.caliedu.data.Mistake
 import com.voyarina.caliedu.data.Stats
 import com.voyarina.caliedu.model.LessonPlan
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.unit.sp
 import com.voyarina.caliedu.ui.TexLite
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,6 +13,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TexLiteTest {
+
+    @Test
+    fun styledMathUsesPlainGlyphsWithScriptSpans() {
+        val out = TexLite.styled("z^{(i)} = \\sum_{j=0}^{12} x_j^{(i)}", 12.sp)
+        assertEquals("z(i) = \u03a3j=012 xj(i)", out.text)
+        assertTrue(out.spanStyles.any { it.item.baselineShift == BaselineShift.Superscript })
+        assertTrue(out.spanStyles.any { it.item.baselineShift == BaselineShift.Subscript })
+        // 不再产出手机上缺字形的 Unicode 上下标（ⁱ ⱼ ₌ 之类）
+        assertTrue(out.text.none { it.code in 0x2070..0x209F || it == '\u2C7C' })
+    }
 
     @Test
     fun fracBecomesSlash() {

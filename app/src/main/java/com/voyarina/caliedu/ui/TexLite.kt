@@ -1,5 +1,10 @@
 package com.voyarina.caliedu.ui
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.unit.TextUnit
+
 /**
  * 极简 TeX → 可读文本。
  *
@@ -102,6 +107,68 @@ object TexLite {
             }
         }
         return out.toString().replace("  ", " ").trim()
+    }
+
+    /**
+     * 带上下标样式的行内公式。
+     *
+     * 以前把 x^{2}、z^{(i)} 换成 Unicode 上下标字符（ⁱ ⁽ ⁾ ⱼ ₌ …），手机字体里
+     * 压根没有这些码位，一屏下来全是方框。这里还是原来的字，只是缩小并抬高 / 压低，
+     * 任何字体都画得出来。
+     */
+    fun styled(src: String, small: TextUnit): AnnotatedString {
+        val b = AnnotatedString.Builder()
+        write(b, replaceFrac(src.trim()), small)
+        return b.toAnnotatedString()
+    }
+
+    private fun write(b: AnnotatedString.Builder, s: String, small: TextUnit) {
+        var i = 0
+        while (i < s.length) {
+            when {
+                s[i] == '\\' -> {
+                    val symbol = SYMBOLS.firstOrNull { s.startsWith(it.first, i) }
+                    if (symbol != null) {
+                        b.append(symbol.second)
+                        i += symbol.first.length
+                    } else {
+                        val word = Regex("""\\[a-zA-Z]+""").find(s, i)
+                        if (word != null && word.range.first == i) {
+                            i = word.range.last + 1
+                        } else {
+                            i++
+                        }
+                    }
+                }
+
+                s[i] == '^' || s[i] == '_' -> {
+                    val sup = s[i] == '^'
+                    val (body, next) = group(s, i + 1)
+                    if (body.isNotEmpty()) {
+                        b.pushStyle(
+                            SpanStyle(
+                                fontSize = small,
+                                baselineShift = if (sup) BaselineShift.Superscript else BaselineShift.Subscript,
+                            )
+                        )
+                        write(b, body, small * 0.86f)
+                        b.pop()
+                    }
+                    i = next
+                }
+
+                s[i] == '{' || s[i] == '}' -> i++
+                s[i] == '~' -> {
+                    b.append(' ')
+                    i++
+                }
+
+                else -> {
+                    b.append(s[i])
+                    i++
+                }
+            }
+        }
     }
 
     /** \frac{a}{b} → a/b，分子分母带空格时加括号。 */

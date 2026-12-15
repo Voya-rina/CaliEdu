@@ -1,9 +1,14 @@
 package com.voyarina.caliedu.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,7 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +31,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -33,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.voyarina.caliedu.UiState
 import com.voyarina.caliedu.core.Category
 import com.voyarina.caliedu.model.OutlineNode
+import kotlinx.coroutines.flow.first
 
 /**
  * 目录。长课听到一半想跳回去看某一节，比一路点「下一步」现实得多。
@@ -74,10 +82,41 @@ fun StepDirectorySheet(
     }
     // 展开状态按 nodes 的下标记：树是扁平的，下标就是稳定身份。
     var expanded by remember(plan) { mutableStateOf(ancestorsOf(nodes, currentIndex)) }
-    val visible = remember(nodes, expanded) { visibleOf(nodes, expanded) }
+    val visible = remember(nodes, expanded) { visibleOf(nodes, expanded).toSet() }
+
+    // 打开先拉到满屏；半屏的锚点还在，往下拖能收回去。
+    // 等它先停在半屏再往上拉——刚进组合时锚点还没量出来，直接调 expand() 会落空。
+    LaunchedEffect(sheetState) {
+        val settled = snapshotFlow { sheetState.currentValue }
+            .first { it != SheetValue.Hidden }
+        if (settled == SheetValue.PartiallyExpanded) {
+            runCatching { sheetState.expand() }
+        }
+    }
+
+    // 一章底下的节全读过了，这一章在目录里也跟着变色（不用展开也看得出来）。
+    val doneGroups = remember(nodes, state.passed) {
+        val out = mutableSetOf<Int>()
+        nodes.forEachIndexed { index, node ->
+            if (!node.group) return@forEachIndexed
+            var j = index + 1
+            var any = false
+            var all = true
+            while (j < nodes.size && nodes[j].depth > node.depth) {
+                val child = nodes[j]
+                if (!child.group) {
+                    any = true
+                    if (child.step !in state.passed) all = false
+                }
+                j++
+            }
+            if (any && all) out += index
+        }
+        out
+    }
 
     // 打开时把当前这节滚到眼前，省得每次自己找。
-    val cursor = visible.indexOfFirst { nodes[it].step == currentIndex && !nodes[it].group }
+    val cursor = nodes.indexOfFirst { it.step == currentIndex && !it.group }
     LaunchedEffect(Unit) {
         if (cursor > 0) listState.scrollToItem(cursor)
     }
@@ -99,8 +138,8 @@ fun StepDirectorySheet(
     ) {
         Column(
             Modifier
-                // 长目录能给到接近满屏（往上拉就拉满），十几节的短课不必占掉整块屏。
-                .fillMaxHeight(if (plan.steps.size > 12) 0.94f else 0.55f)
+                // 默认就是接近满屏；往下拖能收到半屏
+                .fillMaxHeight(0.94f)
                 .padding(horizontal = 20.dp)
         ) {
             // 顶栏一行放不下长标题，完整名字放这里，想看全名时打开目录就能看到。
@@ -151,23 +190,28 @@ fun StepDirectorySheet(
                 state = listState,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                items(visible, key = { it }) { index ->
-                    val node = nodes[index]
-                    OutlineRow(
-                        node = node,
-                        current = !node.group && node.step == currentIndex,
-                        passed = !node.group && node.step in state.passed,
-                        open = expanded.contains(index),
-                        onClick = {
-                            if (node.group) {
-                                expanded = if (expanded.contains(index)) expanded - index else expanded + index
-                            } else {
-                                onPick(node.step)
-                            }
-                        },
-                    )
+                itemsIndexed(nodes) { index, node ->
+                    // 所有行都在列表里，靠显隐动画把整棵子树摊开 / 收拢
+                    AnimatedVisibility(
+                        visible = index in visible,
+                        enter = expandVertically(tween(220), expandFrom = Alignment.Top) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
+                    ) {
+                        OutlineRow(
+                            node = node,
+                            current = !node.group && node.step == currentIndex,
+                            passed = if (node.group) index in doneGroups else node.step in state.passed,
+                            open = expanded.contains(index),
+                            onClick = {
+                                if (node.group) {
+                                    expanded = if (expanded.contains(index)) expanded - index else expanded + index
+                                } else {
+                                    onPick(node.step)
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -203,6 +247,7 @@ private fun OutlineRow(
         Modifier
             .fillMaxWidth()
             .padding(start = indent)
+            .padding(bottom = 1.dp)
             .background(
                 when {
                     current -> skin.accentSoft
@@ -221,7 +266,7 @@ private fun OutlineRow(
             Icon(
                 Icons.Rounded.ChevronRight,
                 contentDescription = if (open) "收起" else "展开",
-                tint = skin.sub,
+                tint = if (passed) skin.accent else skin.sub,
                 modifier = Modifier
                     .size(skin.ui(14f))
                     .rotate(angle),
@@ -231,7 +276,11 @@ private fun OutlineRow(
                 node.title,
                 fontSize = titleSize,
                 fontWeight = FontWeight.Medium,
-                color = if (current) skin.accentDeep else skin.text,
+                color = when {
+                    current -> skin.accentDeep
+                    passed -> skin.accent
+                    else -> skin.text
+                },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),

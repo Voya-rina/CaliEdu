@@ -47,9 +47,14 @@ class MathTextRepairTest {
 
     @Test
     fun pairedDollarStillWorks() {
-        val text = inlineMarkdown("由 \$x^{2}+1\$ 可得", skin).text
-        assertFalse(text.contains('$'))
-        assertTrue("上标要变成 Unicode：$text", text.contains("x²+1"))
+        val styled = inlineMarkdown("由 \$x^{2}+1\$ 可得", skin)
+        assertFalse(styled.text.contains('$'))
+        // 上标不再换成 Unicode 字符（手机字体缺字形会显示方框），改用缩小抬高的样式
+        assertEquals("由 x2+1 可得", styled.text)
+        assertTrue(
+            "上标要有 BaselineShift 样式",
+            styled.spanStyles.any { it.item.baselineShift == androidx.compose.ui.text.style.BaselineShift.Superscript }
+        )
     }
 
     @Test

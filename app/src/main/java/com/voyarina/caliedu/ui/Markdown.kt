@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -42,7 +43,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -444,7 +448,7 @@ fun inlineMarkdown(source: String, skin: Skin): AnnotatedString {
                 val end = text.indexOf(close, i + 2)
                 if (end > i + 2) {
                     out.pushStyle(mathStyle(skin))
-                    out.append(TexLite.convert(text.substring(i + 2, end)))
+                    out.append(TexLite.styled(text.substring(i + 2, end), skin.bodySize * 0.72f))
                     out.pop()
                     i = end + 2
                 } else {
@@ -458,7 +462,7 @@ fun inlineMarkdown(source: String, skin: Skin): AnnotatedString {
                 val end = text.indexOf("$$", i + 2)
                 if (end > i + 2) {
                     out.pushStyle(mathStyle(skin))
-                    out.append(TexLite.convert(text.substring(i + 2, end)))
+                    out.append(TexLite.styled(text.substring(i + 2, end), skin.bodySize * 0.72f))
                     out.pop()
                     i = end + 2
                 } else {
@@ -474,7 +478,7 @@ fun inlineMarkdown(source: String, skin: Skin): AnnotatedString {
                 val close = text.indexOf('$', i + 1)
                 if (close in (i + 2) until lineEnd && looksLikeMath(text.substring(i + 1, close))) {
                     out.pushStyle(mathStyle(skin))
-                    out.append(TexLite.convert(text.substring(i + 1, close)))
+                    out.append(TexLite.styled(text.substring(i + 1, close), skin.bodySize * 0.72f))
                     out.pop()
                     i = close + 1
                 } else if (close < 0 || close >= lineEnd) {
@@ -482,7 +486,7 @@ fun inlineMarkdown(source: String, skin: Skin): AnnotatedString {
                     val rest = text.substring(i + 1, lineEnd).trim()
                     if (looksLikeMathLine(rest)) {
                         out.pushStyle(mathStyle(skin))
-                        out.append(TexLite.convert(rest))
+                        out.append(TexLite.styled(rest, skin.bodySize * 0.72f))
                         out.pop()
                         i = lineEnd
                     } else {
@@ -832,6 +836,9 @@ internal fun isArtBlock(lang: String, code: String): Boolean {
     return glyphs >= 4 || wide >= 2 || (wide >= 1 && columns >= 3)
 }
 
+/** 只是「不写语言」的围栏标签；非字符画时按普通文字折行。 */
+private val PLAIN_LANGS = setOf("text", "txt", "plain", "plaintext")
+
 /** 制表符、方块、箭头：字符画里才会成串出现的那些字。 */
 private const val ART_GLYPHS = "─│┌┐└┘├┤┬┴┼━┃═║╔╗╚╝╠╣╦╩╬→←↑↓⇒⇐▶◀●○■□"
 
@@ -923,7 +930,8 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
                     drawArt(art, skin.codePlain)
                 }
             }
-        } else {
+        } else if (tag != null || lang.trim().lowercase() in PLAIN_LANGS) {
+            // 运行结果 / 推断输出是成句的文字，照旧折行
             Text(
                 text = CodeHi.highlight(code, codeLang, skin),
                 fontFamily = skin.mono,
@@ -931,6 +939,18 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
                 lineHeight = skin.fs(20f),
                 softWrap = true,
             )
+        } else {
+            // 代码块不折行：自动折行会把 `m++`、`sum += 1` 从中间断开，
+            // 保留作者写的行、放不下就横着拖，跟编辑器里看到的一致。
+            Box(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
+                Text(
+                    text = CodeHi.highlight(code, codeLang, skin),
+                    fontFamily = skin.mono,
+                    fontSize = skin.fs(12.5f),
+                    lineHeight = skin.fs(20f),
+                    softWrap = false,
+                )
+            }
         }
     }
 
@@ -970,15 +990,19 @@ private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
             val viewH = constraints.maxHeight.toFloat()
             val contentW = art.width
             val contentH = art.height
+            var rotated by remember(code) { mutableStateOf(false) }
+            // 横过来看：宽图转到竖屏的长边上，字能大一圈
+            val boxW = if (rotated) contentH else contentW
+            val boxH = if (rotated) contentW else contentH
             // 开屏先让整幅图都进来；最小只缩到三成，再小字就成了一条灰线，不如让人横着拖。
-            val fit = minOf(1f, (viewW - pad) / contentW, (viewH - pad) / contentH)
+            val fit = minOf(1f, (viewW - pad) / boxW, (viewH - pad) / boxH)
                 .coerceAtLeast(0.25f)
-            var scale by remember(code, fit) { mutableStateOf(fit) }
-            var offset by remember(code) { mutableStateOf(Offset.Zero) }
+            var scale by remember(code, fit, rotated) { mutableStateOf(fit) }
+            var offset by remember(code, rotated) { mutableStateOf(Offset.Zero) }
 
             fun clamp(raw: Offset, next: Float): Offset {
-                val maxX = maxOf(0f, (contentW * next - viewW) / 2f)
-                val maxY = maxOf(0f, (contentH * next - viewH) / 2f)
+                val maxX = maxOf(0f, (boxW * next - viewW) / 2f)
+                val maxY = maxOf(0f, (boxH * next - viewH) / 2f)
                 return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
             }
 
@@ -992,7 +1016,7 @@ private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
             Canvas(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(code, viewW, viewH, fit) {
+                    .pointerInput(code, viewW, viewH, fit, rotated) {
                         detectTransformGestures { centroid, pan, zoom, _ ->
                             val next = (scale * zoom).coerceIn(fit * 0.9f, maxOf(fit * 8f, 3f))
                             val center = Offset(viewW / 2f, viewH / 2f)
@@ -1004,11 +1028,24 @@ private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
                         }
                     }
             ) {
-                val left = (size.width - contentW * scale) / 2f + offset.x
-                val top = (size.height - contentH * scale) / 2f + offset.y
-                translate(left, top) {
-                    scale(scale, scale, pivot = Offset.Zero) {
+                if (rotated) {
+                    val cx = size.width / 2f + offset.x
+                    val cy = size.height / 2f + offset.y
+                    withTransform({
+                        translate(cx, cy)
+                        rotate(90f, pivot = Offset.Zero)
+                        scale(scale, scale, pivot = Offset.Zero)
+                        translate(-contentW / 2f, -contentH / 2f)
+                    }) {
                         drawArt(art, ink)
+                    }
+                } else {
+                    val left = (size.width - contentW * scale) / 2f + offset.x
+                    val top = (size.height - contentH * scale) / 2f + offset.y
+                    translate(left, top) {
+                        scale(scale, scale, pivot = Offset.Zero) {
+                            drawArt(art, ink)
+                        }
                     }
                 }
             }
@@ -1017,18 +1054,20 @@ private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
                     .align(Alignment.TopEnd)
                     .padding(10.dp),
             ) {
+                ZoomKey(icon = Icons.Rounded.ScreenRotation) { rotated = !rotated }
+                Spacer(Modifier.width(8.dp))
                 ZoomKey("−") { zoomTo(scale / 1.4f) }
                 Spacer(Modifier.width(8.dp))
                 ZoomKey("+") { zoomTo(scale * 1.4f) }
                 Spacer(Modifier.width(8.dp))
-                ZoomKey("×", onDismiss)
+                ZoomKey("×", onClick = onDismiss)
             }
         }
     }
 }
 
 @Composable
-private fun ZoomKey(label: String, onClick: () -> Unit) {
+private fun ZoomKey(label: String = "", icon: ImageVector? = null, onClick: () -> Unit) {
     val skin = LocalSkin.current
     Box(
         Modifier
@@ -1037,7 +1076,16 @@ private fun ZoomKey(label: String, onClick: () -> Unit) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontSize = skin.fs(15f), color = skin.text)
+        if (icon != null) {
+            Icon(
+                icon,
+                contentDescription = "横屏",
+                tint = skin.text,
+                modifier = Modifier.size(skin.ui(16f)),
+            )
+        } else {
+            Text(label, fontSize = skin.fs(15f), color = skin.text)
+        }
     }
 }
 

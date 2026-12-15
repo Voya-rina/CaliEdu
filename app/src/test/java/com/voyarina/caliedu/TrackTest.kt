@@ -217,7 +217,10 @@ class MdLessonTest {
         val parsed = MdLesson.parse(text, "兜底")
         assertEquals(3, parsed.plan.steps.size)
         val second = parsed.contents[2]?.blocks?.first()?.md.orEmpty()
-        assertTrue("「第一部分」应在第二节开头，实际：$second", second.startsWith("# 第一部分"))
+        // 部分/章的标题不再塞进正文（会印在小节标题下面），改由章首提示排到小节标题上方
+        assertTrue("「第一部分」应是第二节的章首提示", MdLesson.groupHeaders(parsed.plan)[1] == "第一部分")
+        assertFalse("部分标题不该留在正文里：$second", second.contains("# 第一部分"))
+        assertTrue("它后面的引言仍归第二节：$second", second.startsWith("这一部分讲两件事"))
         assertFalse("第一节的正文串到第二节去了", second.contains("第一节的正文"))
     }
 

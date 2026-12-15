@@ -776,6 +776,10 @@ private fun StepBody(
     // 用 canAdvance 而不是 progress.canAdvance：回看时（以及从记录里翻回已过的步）
     // 这道题的 progress 是新的，但这一课里它早就过了，不该再让人答一遍。
     val answered = state.canAdvance
+    // 这一节属于哪一章：排在节标题上面，章 > 节，而不是章名落到节正文里
+    val chapter = remember(state.plan) {
+        state.plan?.let { MdLesson.groupHeaders(it) }
+    }?.get(state.progress.idx)
 
     val scroll = rememberScrollState()
     // 换一步就回到顶部。否则读到长讲义底部再点「下一步」，新一步一进来就停在底部。
@@ -799,6 +803,10 @@ private fun StepBody(
             return@Column
         }
         if (brief != null) {
+            if (!chapter.isNullOrBlank()) {
+                ChapterCaption(chapter, skin)
+                Spacer(Modifier.height(6.dp))
+            }
             Text(
                 text = brief.title,
                 fontSize = skin.stepTitleSize,

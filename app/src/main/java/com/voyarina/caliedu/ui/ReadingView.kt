@@ -78,20 +78,12 @@ fun ReadingView(
             val content = state.contents[brief.n]
             // 节号方框跟目录同一套：标题自带编号就用标题的，没有才写顺序号。
             val (badge, label) = remember(brief.title, brief.n) { stepBadge(brief.title, brief.n) }
-            // 章标题已经在正文最上面当大标题排着了，就不再重复一行小字。
             val body = content?.blocks?.joinToString("\n\n") { it.md }.orEmpty()
-            val caption = captions[index]?.takeIf { !body.trimStart().startsWith("#") }
+            // 章名排在小节标题的上面：以前它跟着正文进来，反倒压在 7.1 这类小节标题底下
+            val caption = captions[index]
             Column(Modifier.padding(top = 18.dp)) {
                 if (caption != null) {
-                    Text(
-                        text = if (skin.chromeUppercase) caption.uppercase() else caption,
-                        fontSize = skin.fs(11f),
-                        letterSpacing = if (skin.chromeUppercase) 0.6.sp else 0.sp,
-                        color = skin.sub,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(bottom = 6.dp),
-                    )
+                    ChapterCaption(caption, skin, Modifier.padding(bottom = 6.dp))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val long = badge.length > 2
@@ -214,4 +206,20 @@ private fun MissingBlock(waiting: Boolean, enabled: Boolean, onClick: () -> Unit
             color = if (enabled) skin.accent else skin.sub,
         )
     }
+}
+
+/** 章首提示：排在小节标题上方，字号比节标题大一档，一眼看出层级。 */
+@Composable
+internal fun ChapterCaption(text: String, skin: Skin, modifier: Modifier = Modifier) {
+    Text(
+        text = if (skin.chromeUppercase) text.uppercase() else text,
+        fontSize = skin.stepTitleSize * 0.95f,
+        lineHeight = skin.stepTitleSize * 1.3f,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = if (skin.chromeUppercase) 0.5.sp else 0.sp,
+        color = skin.accentDeep,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
 }

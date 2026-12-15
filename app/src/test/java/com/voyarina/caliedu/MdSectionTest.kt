@@ -80,9 +80,10 @@ class MdSectionTest {
         val doc = MdLesson.parse(mixed, "讲义", "3")
         assertEquals(listOf("甲", "乙", "第二章"), doc.plan.steps.map { it.title })
         assertEquals("3", doc.mark)
-        // 章标题跟引言留在第一节正文里，不能丢
-        assertTrue(doc.contents[1]?.blocks?.first()?.md.orEmpty().contains("第一章"))
+        // 引言留在第一节正文里；章标题不塞进正文（否则会印在小节标题下面），改作章首提示
         assertTrue(doc.contents[1]?.blocks?.first()?.md.orEmpty().contains("章的导语"))
+        assertTrue(!doc.contents[1]?.blocks?.first()?.md.orEmpty().contains("第一章"))
+        assertTrue(MdLesson.groupHeaders(doc.plan).values.any { it.contains("第一章") })
     }
 
     @Test
