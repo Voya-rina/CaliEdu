@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
@@ -41,9 +42,15 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -53,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.voyarina.caliedu.core.QaParser
 
 sealed class MdNode {
@@ -831,62 +839,94 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
  * 字符画放大镜。
  *
  * 一张流程图摊在手机上是没法读的：一屏只能看到十来列，剩下的要靠拖。
- * 这里给一张干净的画布，两指缩放、单指拖着走，放大到能看清为止。
+ * 打开时先缩到「整幅都能看见」，再两指放大到自己顺眼的大小、单指拖着走。
+ *
+ * 缩放平移都自己算了再交给画布画，不用 graphicsLayer：图的排版宽度按不折行量出来，
+ * 视口只管裁切和定位——否则一幅宽过屏幕的图会被先裁掉一半，放大也只看得到剩下那半。
  */
 @Composable
 private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
-    var scale by remember { mutableStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    // 浅色皮肤配深画布、深色皮肤配原底：字符画要的是一块安静的背景。
-    val darkCanvas = skin.bg.luminance() > 0.5f
-    val ink = if (darkCanvas) Color(0xFFE5E7EB) else skin.text
+    val dark = skin.bg.luminance() > 0.5f
+    val ink = if (dark) Color(0xFFE5E7EB) else skin.text
+    val style = remember(skin, ink) {
+        TextStyle(
+            fontFamily = skin.mono,
+            fontSize = skin.fs(11.5f),
+            lineHeight = skin.fs(17f),
+            color = ink,
+        )
+    }
+    val measurer = rememberTextMeasurer()
+    val pad = with(LocalDensity.current) { 26.dp.toPx() }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Box(
+    Dialog(
+        onDismissRequest = onDismiss,
+        // 不关掉平台默认宽度的话，弹出来的只是中间那一小块，根本铺不满屏
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .background((if (darkCanvas) Color(0xFF0B0C10) else skin.bg).copy(alpha = 0.97f))
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val next = (scale * zoom).coerceIn(1f, 8f)
-                        scale = next
-                        offset = if (next <= 1.01f) Offset.Zero else offset + pan
-                    }
-                },
+                .background((if (dark) Color(0xFF0B0C10) else skin.bg).copy(alpha = 0.98f)),
             contentAlignment = Alignment.Center,
         ) {
-            // 必须先按「不折行所需的宽度」排版再缩放：直接塞进屏幕宽度，
-            // 超出去的那半张图会被裁掉，放大也只能看到裁剩的部分。
-            Box(
+            val viewW = constraints.maxWidth.toFloat()
+            val viewH = constraints.maxHeight.toFloat()
+            val layout = remember(code, style, viewW, viewH) {
+                measurer.measure(AnnotatedString(code), style, softWrap = false)
+            }
+            val contentW = layout.size.width.toFloat().coerceAtLeast(1f)
+            val contentH = layout.size.height.toFloat().coerceAtLeast(1f)
+            // 开屏先让整幅图都进来；最小只缩到三成，再小字就成了一条灰线，不如让人横着拖。
+            val fit = minOf(1f, (viewW - pad) / contentW, (viewH - pad) / contentH)
+                .coerceAtLeast(0.3f)
+            var scale by remember(code, fit) { mutableStateOf(fit) }
+            var offset by remember(code) { mutableStateOf(Offset.Zero) }
+
+            fun clamp(raw: Offset, next: Float): Offset {
+                val maxX = maxOf(0f, (contentW * next - viewW) / 2f)
+                val maxY = maxOf(0f, (contentH * next - viewH) / 2f)
+                return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
+            }
+
+            fun zoomTo(next: Float) {
+                val target = next.coerceIn(fit * 0.9f, fit * 8f)
+                // 按钮以屏幕中心为锚点缩放
+                offset = clamp(offset * (target / scale), target)
+                scale = target
+            }
+
+            Canvas(
                 Modifier
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
+                    .fillMaxSize()
+                    .pointerInput(code, viewW, viewH) {
+                        detectTransformGestures { centroid, pan, zoom, _ ->
+                            val next = (scale * zoom).coerceIn(fit * 0.9f, fit * 8f)
+                            val center = Offset(viewW / 2f, viewH / 2f)
+                            // 双指中心底下的那行字要留在原地，不然一放大就跑出屏
+                            val anchor = centroid - center
+                            val moved = anchor - (anchor - offset) * (next / scale) + pan
+                            scale = next
+                            offset = clamp(moved, next)
+                        }
                     }
-                    .wrapContentSize(unbounded = true)
             ) {
-                Text(
-                    text = code,
-                    fontFamily = skin.mono,
-                    fontSize = skin.fs(11f),
-                    lineHeight = skin.fs(16f),
-                    softWrap = false,
-                    color = ink,
-                )
+                val left = (size.width - contentW * scale) / 2f + offset.x
+                val top = (size.height - contentH * scale) / 2f + offset.y
+                translate(left, top) {
+                    scale(scale, scale, pivot = Offset.Zero) {
+                        drawText(layout, color = ink)
+                    }
+                }
             }
             Row(
                 Modifier
                     .align(Alignment.TopEnd)
                     .padding(10.dp),
             ) {
-                ZoomKey("−") {
-                    scale = (scale / 1.5f).coerceAtLeast(1f)
-                    if (scale <= 1.01f) offset = Offset.Zero
-                }
+                ZoomKey("−") { zoomTo(scale / 1.4f) }
                 Spacer(Modifier.width(8.dp))
-                ZoomKey("+") { scale = (scale * 1.5f).coerceAtMost(8f) }
+                ZoomKey("+") { zoomTo(scale * 1.4f) }
                 Spacer(Modifier.width(8.dp))
                 ZoomKey("×", onDismiss)
             }
@@ -910,6 +950,7 @@ private fun ZoomKey(label: String, onClick: () -> Unit) {
         Text(label, fontSize = skin.fs(15f), color = fg)
     }
 }
+
 /**
  * 表格。
  *

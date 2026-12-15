@@ -62,14 +62,14 @@ fun ReadingView(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(6.dp))
             if (plan.knowledge.isNotEmpty()) {
                 Text(
                     plan.knowledge.joinToString("、"),
                     fontSize = skin.fs(11.5f),
                     color = skin.sub,
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(6.dp))
             }
         }
 
@@ -165,7 +165,8 @@ fun ReadingView(
             }
         }
 
-        item { Spacer(Modifier.height(50.dp)) }
+        // 底栏是浮的，它的高度已经算进 contentPadding，这里只留一口气。
+        item { Spacer(Modifier.height(12.dp)) }
     }
 }
 

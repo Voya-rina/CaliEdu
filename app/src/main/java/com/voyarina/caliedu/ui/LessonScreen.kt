@@ -230,158 +230,148 @@ fun LessonScreen(
         }
     }
 
-    // 顶栏和底栏浮在正文上：没有按钮的地方不再是一整条底色，文章从那块空处透出来。
-    // 两条栏自己的高度量出来交给正文当上下留白，免得第一行字永远压在「返回」底下。
-    var topH by remember { mutableIntStateOf(0) }
+    // 顶栏是实的一整条，占自己的位置，正文从它下面开始，不留空。
+    // 底栏仍然浮在正文上：只有按键本身，空处透出文章——它的高度量出来交给正文当底部留白。
     var botH by remember { mutableIntStateOf(0) }
 
-    Box(
+    Column(
         Modifier
             .fillMaxSize()
             .background(skin.bg)
             .imePadding()
     ) {
-        if (state.reading) {
-            ReadingView(
-                state = state,
-                listState = readingList,
-                onGenerate = onGenerate,
-                onFocusStep = onFocusStep,
-                contentPadding = PaddingValues(top = topH.dp, bottom = botH.dp),
-            )
-        } else {
-            Box(
+        TopBar(
+            state = state,
+            track = track,
+            readingIndex = readingIndex,
+            onBack = onBack,
+            onOpenDir = { dirOpen = true },
+            onToggleReading = onToggleReading,
+            onSettings = { settingsOpen = true },
+        )
+        if (state.reviewing) {
+            Row(
                 Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
-                    .onSizeChanged { bodyWidth = it.width }
-                    .pointerInput(state.progress.idx, state.finished, state.reading, canNext) {
-                        var total = 0f
-                        // 走完那一屏没有「下一步」，横滑只会平白抖一下。
-                        if (state.finished) return@pointerInput
-                        detectHorizontalDragGestures(
-                            onDragStart = { total = 0f },
-                            onHorizontalDrag = { change, amount ->
-                                // 跟手，但留一点阻尼：手指走 100，页面走 100 会很滑。
-                                change.consume()
-                                total += amount
-                                val limit = size.width.toFloat() * 0.94f
-                                val next = (dx.value + amount * 0.92f).coerceIn(-limit, limit)
-                                scope.launch { runCatching { dx.snapTo(next) } }
-                            },
-                            onDragEnd = {
-                                val w = size.width.toFloat()
-                                when {
-                                    total < -w * 0.2f -> turnTo(1, canNext, w, onNext)
-                                    total > w * 0.2f -> turnTo(-1, canPrev, w, onPrev)
-                                    else -> slideTo(0f, tween(180))
-                                }
-                            },
-                            onDragCancel = { slideTo(0f, tween(180)) },
-                        )
-                    }
+                    .fillMaxWidth()
+                    .background(skin.accentSoft)
+                    .padding(start = 20.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                StepBody(
-                    state = state,
-                    draft = draft,
-                    track = track,
-                    field = field,
-                    onField = { value ->
-                        field = value
-                        onDraft(value.text)
-                    },
-                    onFocus = { focused = it },
-                    onSubmit = onSubmit,
-                    onFinish = onBack,
-                    onSimilar = onSimilar,
-                    onReview = onReview,
-                    onRetry = onRetry,
-                    dx = dx.value,
-                    contentPad = PaddingValues(top = topH.dp, bottom = botH.dp),
-                    modifier = Modifier.fillMaxSize(),
+                Text(
+                    if (state.isDoc) "回看中 · 只读" else "回看中 · 题目不再要求作答",
+                    fontSize = skin.fs(11.5f),
+                    color = skin.accentDeep,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "结束回看",
+                    fontSize = skin.fs(11.5f),
+                    color = skin.accentDeep,
+                    modifier = Modifier
+                        .clickable(onClick = onEndReview)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
         }
+        Segments(
+            total = plan.steps.size,
+            // 通读时这条线跟着滚动走：读到哪一节，线就填到哪一节。
+            current = if (state.reading) readingIndex else state.progress.idx,
+            skin = skin,
+            onClick = { dirOpen = true },
+        )
 
-        Column(
+        Box(
             Modifier
-                .align(Alignment.TopCenter)
+                .weight(1f)
                 .fillMaxWidth()
-                .onSizeChanged { topH = it.height }
-        ) {
-            TopBar(
-                state = state,
-                track = track,
-                readingIndex = readingIndex,
-                onBack = onBack,
-                onOpenDir = { dirOpen = true },
-                onToggleReading = onToggleReading,
-                onSettings = { settingsOpen = true },
-            )
-            if (state.reviewing) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(100.dp))
-                            .background(skin.accentSoft.copy(alpha = 0.92f))
-                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            if (state.isDoc) "回看中 · 只读" else "回看中 · 题目不再要求作答",
-                            fontSize = skin.fs(11.5f),
-                            color = skin.accentDeep,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "结束回看",
-                            fontSize = skin.fs(11.5f),
-                            color = skin.accentDeep,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(100.dp))
-                                .clickable(onClick = onEndReview)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-            }
-            Segments(
-                total = plan.steps.size,
-                // 通读时这条线跟着滚动走：读到哪一节，线就填到哪一节。
-                current = if (state.reading) readingIndex else state.progress.idx,
-                skin = skin,
-                onClick = { dirOpen = true },
-            )
-        }
-
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .onSizeChanged { botH = it.height }
         ) {
             if (state.reading) {
-                ReadToolbar(state, onGenerate)
-            } else if (!state.finished) {
-                StepBottomBar(
+                ReadingView(
                     state = state,
-                    showSymbols = track == Track.MATH && typing && !state.canAdvance && !state.grading,
-                    onInsertSymbol = { item ->
-                        val next = field.insertSymbol(item, focused)
-                        field = next
-                        onDraft(next.text)
-                    },
-                    onHint = onHint,
-                    // 点按钮和横滑走同一条动画：否则同一个动作两种观感。
-                    onNext = { turnTo(1, canNext, bodyWidth.toFloat(), onNext) },
-                    onPrev = { turnTo(-1, canPrev, bodyWidth.toFloat(), onPrev) },
-                    onAsk = onAskOpen,
+                    listState = readingList,
+                    onGenerate = onGenerate,
+                    onFocusStep = onFocusStep,
+                    contentPadding = PaddingValues(top = 6.dp, bottom = botH.dp),
                 )
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .onSizeChanged { bodyWidth = it.width }
+                        .pointerInput(state.progress.idx, state.finished, state.reading, canNext) {
+                            var total = 0f
+                            // 走完那一屏没有「下一步」，横滑只会平白抖一下。
+                            if (state.finished) return@pointerInput
+                            detectHorizontalDragGestures(
+                                onDragStart = { total = 0f },
+                                onHorizontalDrag = { change, amount ->
+                                    // 跟手，但留一点阻尼：手指走 100，页面走 100 会很滑。
+                                    change.consume()
+                                    total += amount
+                                    val limit = size.width.toFloat() * 0.94f
+                                    val next = (dx.value + amount * 0.92f).coerceIn(-limit, limit)
+                                    scope.launch { runCatching { dx.snapTo(next) } }
+                                },
+                                onDragEnd = {
+                                    val w = size.width.toFloat()
+                                    when {
+                                        total < -w * 0.2f -> turnTo(1, canNext, w, onNext)
+                                        total > w * 0.2f -> turnTo(-1, canPrev, w, onPrev)
+                                        else -> slideTo(0f, tween(180))
+                                    }
+                                },
+                                onDragCancel = { slideTo(0f, tween(180)) },
+                            )
+                        }
+                ) {
+                    StepBody(
+                        state = state,
+                        draft = draft,
+                        track = track,
+                        field = field,
+                        onField = { value ->
+                            field = value
+                            onDraft(value.text)
+                        },
+                        onFocus = { focused = it },
+                        onSubmit = onSubmit,
+                        onFinish = onBack,
+                        onSimilar = onSimilar,
+                        onReview = onReview,
+                        onRetry = onRetry,
+                        dx = dx.value,
+                        contentPad = PaddingValues(bottom = botH.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { botH = it.height }
+            ) {
+                if (state.reading) {
+                    ReadToolbar(state, onGenerate)
+                } else if (!state.finished) {
+                    StepBottomBar(
+                        state = state,
+                        showSymbols = track == Track.MATH && typing && !state.canAdvance && !state.grading,
+                        onInsertSymbol = { item ->
+                            val next = field.insertSymbol(item, focused)
+                            field = next
+                            onDraft(next.text)
+                        },
+                        onHint = onHint,
+                        // 点按钮和横滑走同一条动画：否则同一个动作两种观感。
+                        onNext = { turnTo(1, canNext, bodyWidth.toFloat(), onNext) },
+                        onPrev = { turnTo(-1, canPrev, bodyWidth.toFloat(), onPrev) },
+                        onAsk = onAskOpen,
+                    )
+                }
             }
         }
     }
@@ -444,9 +434,7 @@ fun LessonScreen(
 }
 
 /**
- * 顶栏。浮在正文上，只有控件本身有底片——按钮之间的空处透出文章。
- *
- * 标题那一整块就是目录入口：点它弹目录，右边只留一个齿轮。
+ * 顶栏。实心一条，占自己的位置：标题那一整块就是目录入口，点它弹目录，右边只留一个齿轮。
  */
 @Composable
 private fun TopBar(
@@ -461,24 +449,21 @@ private fun TopBar(
     val skin = LocalSkin.current
     val plan = state.plan ?: return
     val brief = state.brief
-    // 底片不能太实（那就又变回一条白条），也不能太透（字压在正文上看不清）。
-    val glass = skin.bg.copy(alpha = if (skin.style == UiStyle.MATERIAL) 0.88f else 0.82f)
 
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 6.dp, end = 8.dp, top = 5.dp),
+            .padding(start = 4.dp, end = 6.dp, top = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlassKey(Icons.AutoMirrored.Rounded.ArrowBack, "返回", onClick = onBack)
-        Spacer(Modifier.width(6.dp))
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = skin.accent)
+        }
         Column(
             Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(glass)
                 .clickable(onClick = onOpenDir)
-                .padding(horizontal = 10.dp, vertical = 5.dp),
+                .padding(vertical = 4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -530,41 +515,17 @@ private fun TopBar(
         }
         // 设置里能把它请到顶栏来：切通读本来是最常用的动作，不该每次进面板。
         if (state.readingBar) {
-            Spacer(Modifier.width(6.dp))
-            GlassKey(
-                icon = if (state.reading) Icons.Rounded.ViewAgenda else Icons.AutoMirrored.Rounded.MenuBook,
-                label = if (state.reading) "回到单步" else "通读",
-                tint = if (state.reading) skin.accent else skin.sub,
-                onClick = onToggleReading,
-            )
+            IconButton(onClick = onToggleReading) {
+                Icon(
+                    if (state.reading) Icons.Rounded.ViewAgenda else Icons.AutoMirrored.Rounded.MenuBook,
+                    contentDescription = if (state.reading) "回到单步" else "通读",
+                    tint = if (state.reading) skin.accent else skin.sub,
+                )
+            }
         }
-        Spacer(Modifier.width(6.dp))
-        GlassKey(Icons.Rounded.Settings, "阅读设置", onClick = onSettings)
-    }
-}
-
-/** 浮栏上的图标键：一枚半透明底片，其余什么都不画。 */
-@Composable
-private fun GlassKey(
-    icon: ImageVector,
-    label: String,
-    tint: Color? = null,
-    onClick: () -> Unit,
-) {
-    val skin = LocalSkin.current
-    Box(
-        Modifier
-            .size(skin.ui(38f))
-            .background(skin.bg.copy(alpha = if (skin.style == UiStyle.MATERIAL) 0.88f else 0.82f), CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = tint ?: skin.sub,
-            modifier = Modifier.size(skin.ui(19f)),
-        )
+        IconButton(onClick = onSettings) {
+            Icon(Icons.Rounded.Settings, contentDescription = "阅读设置", tint = skin.sub)
+        }
     }
 }
 
@@ -828,7 +789,7 @@ private fun StepBody(
                 // 顶栏那一块不占死，滑到底时上一节还能在最上面露一截。
                 .padding(contentPad)
         ) {
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(14.dp))
         if (state.finished && !state.isDoc) {
             FinishedView(state, skin, onBack = onFinish, onSimilar = onSimilar, onReview = onReview)
             Spacer(Modifier.height(40.dp))
@@ -847,7 +808,7 @@ private fun StepBody(
             if (content != null) {
                 Markdown(dropDuplicateTitle(content.blocks.joinToString("\n\n") { it.md }, brief.title))
                 if (content.question.prompt.isBlank()) {
-                    Spacer(Modifier.height(40.dp))
+                    Spacer(Modifier.height(12.dp))
                     return@Column
                 }
                 Spacer(Modifier.height(22.dp))
@@ -911,7 +872,7 @@ private fun StepBody(
                 }
             }
         }
-        Spacer(Modifier.height(40.dp))
+        Spacer(Modifier.height(12.dp))
         }
     }
 }
@@ -960,7 +921,7 @@ private fun StepBottomBar(
                 icon = Icons.Rounded.ChevronLeft,
                 label = "上一步",
                 enabled = canPrev,
-                tone = KeyTone.ACCENT,
+                tone = KeyTone.PRIMARY,
                 shape = keyShape,
                 onClick = onPrev,
             )
@@ -999,14 +960,13 @@ private fun StepBottomBar(
     }
 }
 
-/** 底栏按键的三种身份：主行动、同色但收一档的方向键、只做陪衬的辅助键。 */
-private enum class KeyTone { PRIMARY, ACCENT, QUIET }
+/** 底栏按键的两种身份：主行动（两个方向键都是）、只做陪衬的辅助键。 */
+private enum class KeyTone { PRIMARY, QUIET }
 
 /**
  * 底栏按键。
  *
- * 前进后退都用同一支强调色——一个是右箭头一个是左箭头，本来就该是一对；
- * 往回的略淡一档，因为「继续」才是这里的主线。提示 / 追问只是陪衬，用中性底片。
+ * 前进后退是同一对箭头，填充也一样——都是满的强调色。提示 / 追问只是陪衬，用中性底片。
  */
 @Composable
 private fun BarKey(
@@ -1019,13 +979,12 @@ private fun BarKey(
 ) {
     val skin = LocalSkin.current
     val background = when {
-        !enabled -> skin.bg.copy(alpha = 0.55f)
+        !enabled -> skin.codeBg
         tone == KeyTone.PRIMARY -> skin.accent
-        tone == KeyTone.ACCENT -> skin.accent.copy(alpha = 0.62f)
-        else -> skin.bg.copy(alpha = 0.72f)
+        else -> skin.bg.copy(alpha = 0.78f)
     }
     val tint = when {
-        !enabled -> skin.sub.copy(alpha = 0.45f)
+        !enabled -> skin.line
         tone == KeyTone.QUIET -> skin.sub
         else -> skin.onAccent
     }
@@ -1045,8 +1004,6 @@ private fun Segments(total: Int, current: Int, skin: Skin, onClick: () -> Unit) 
     Row(
         Modifier
             .fillMaxWidth()
-            // 只有十来像素高的一条：够看出读到哪，又不至于在正文上糊一道白。
-            .background(skin.bg.copy(alpha = 0.78f))
             .clickable(onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

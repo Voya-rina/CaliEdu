@@ -195,9 +195,9 @@ private fun OutlineRow(
     val skin = LocalSkin.current
     // 每深一层缩进 13dp；比整块缩进更好认，也不会把长标题挤成两行。
     val indent = (node.depth * 13).dp
-    // 标题自己带号（`0.1 …`、`第 3 章`）时不再叠一个「第几节」的序号：
-    // 「5  0.1 你写的字」读着像排错了版。
-    val selfNumbered = !node.group && numberPrefix.containsMatchIn(node.title)
+    // 序号框、字号都走 skin 的刻度：全局字号调大，目录跟着一起大。
+    val box = skin.ui(28f)
+    val titleSize = skin.bodySize * 0.94f
     Row(
         Modifier
             .fillMaxWidth()
@@ -212,7 +212,7 @@ private fun OutlineRow(
             )
             .clip(RoundedCornerShape(skin.radiusChoice))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = if (node.group) 10.dp else 9.dp),
+            .padding(horizontal = 8.dp, vertical = if (node.group) 10.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (node.group) {
@@ -228,7 +228,7 @@ private fun OutlineRow(
             Spacer(Modifier.width(7.dp))
             Text(
                 node.title,
-                fontSize = skin.smallSize,
+                fontSize = titleSize,
                 fontWeight = FontWeight.Medium,
                 color = if (current) skin.accentDeep else skin.text,
                 maxLines = 2,
@@ -236,38 +236,36 @@ private fun OutlineRow(
                 modifier = Modifier.weight(1f),
             )
         } else {
-            if (selfNumbered) {
-                // 占住序号的位置，缩进才对得齐
-                Spacer(Modifier.width(20.dp))
-            } else {
-                Box(
-                    Modifier
-                        .size(20.dp)
-                        .background(
-                            when {
-                                current -> skin.accent
-                                passed -> skin.accentSoft
-                                else -> skin.codeBg
-                            },
-                            RoundedCornerShape(6.dp),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "${node.step + 1}",
-                        fontSize = skin.fs(10f),
-                        color = when {
-                            current -> skin.onAccent
-                            passed -> skin.accent
-                            else -> skin.sub
+            // 序号方框：和通读页每节头上的那个是同一套形制（圆角方块 + 粗体数字），
+            // 现在统一放大一档，扫目录时一眼能数到第几节。
+            Box(
+                Modifier
+                    .size(box)
+                    .background(
+                        when {
+                            current -> skin.accent
+                            passed -> skin.accentSoft
+                            else -> skin.codeBg
                         },
-                    )
-                }
+                        RoundedCornerShape(box * 0.28f),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "${node.step + 1}",
+                    fontSize = skin.fs(13f),
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        current -> skin.onAccent
+                        passed -> skin.accent
+                        else -> skin.sub
+                    },
+                )
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(11.dp))
             Text(
                 node.title,
-                fontSize = skin.smallSize,
+                fontSize = titleSize,
                 color = if (current) skin.accentDeep else skin.text,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -276,10 +274,6 @@ private fun OutlineRow(
         }
     }
 }
-
-/** 标题自带编号的写法：`0.1`、`14.2`、`第 3 章`、`附录 A`。 */
-private val numberPrefix =
-    Regex("""^\s*(?:\d|第\s*[0-9一二三四五六七八九十百千零〇两]+\s*[章节編编部讲课課]|附录)""")
 
 /** 当前这节所属的所有分组下标：打开目录时只展开这一条路径，其余收起来。 */
 private fun ancestorsOf(nodes: List<OutlineNode>, step: Int): Set<Int> {
