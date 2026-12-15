@@ -1,6 +1,8 @@
 package com.voyarina.caliedu
 
 import com.voyarina.caliedu.core.MdLesson
+import com.voyarina.caliedu.model.OutlineNode
+import com.voyarina.caliedu.ui.outlineMarks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -220,5 +222,29 @@ class MdSectionTest {
         // 按引用块切是另一套结果，但同样不能崩
         val quoted = MdLesson.parse(file.readText(), "鲍鱼年龄预测", ">")
         assertTrue(quoted.plan.steps.size > doc.plan.steps.size / 2)
+    }
+
+    @Test
+    fun outlineMarksFlagDoneAndInProgressChapters() {
+        val nodes = listOf(
+            OutlineNode("第 1 章", 0, 0, group = true),
+            OutlineNode("1.1", 1, 0),
+            OutlineNode("1.2", 1, 1),
+            OutlineNode("第 2 章", 0, 2, group = true),
+            OutlineNode("2.1", 1, 2),
+            OutlineNode("2.2", 1, 3),
+        )
+        // 只读完 1.1：第 1 章读了一半(框)，第 2 章还没开始
+        val half = outlineMarks(nodes, passed = setOf(0), currentIndex = 1)
+        assertEquals(setOf(0), half.framed)
+        assertTrue(half.done.isEmpty())
+        // 第 1 章读完：变色；正在读 1.1（哪怕读完了）也要框出来；第 2 章在读 → 框
+        val done = outlineMarks(nodes, passed = setOf(0, 1), currentIndex = 0)
+        assertEquals(setOf(0), done.done)
+        assertEquals(setOf(0), done.framed)
+        val next = outlineMarks(nodes, passed = setOf(0, 1), currentIndex = 2)
+        assertEquals(setOf(0), next.done)
+        // 第 2 章是 nodes[3]：刚翻到 2.1，正在读就框出来
+        assertEquals(setOf(3), next.framed)
     }
 }

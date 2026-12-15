@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,35 +85,20 @@ fun StepDirectorySheet(
     var expanded by remember(plan) { mutableStateOf(ancestorsOf(nodes, currentIndex)) }
     val visible = remember(nodes, expanded) { visibleOf(nodes, expanded).toSet() }
 
-    // 打开先拉到满屏；半屏的锚点还在，往下拖能收回去。
-    // 等它先停在半屏再往上拉——刚进组合时锚点还没量出来，直接调 expand() 会落空。
+    // 打开直接一段动画拉到满屏，不在半屏停一下再拉。
+    // 盯的是 targetValue：M3 自己的 show() 一启动目标就是半屏，这里立刻改道往满屏走，
+    // 原来的动画被顶掉，看起来就是一口气升到顶；半屏锚点仍在，手动往下拖能停在半屏。
     LaunchedEffect(sheetState) {
-        val settled = snapshotFlow { sheetState.currentValue }
+        val target = snapshotFlow { sheetState.targetValue }
             .first { it != SheetValue.Hidden }
-        if (settled == SheetValue.PartiallyExpanded) {
+        if (target == SheetValue.PartiallyExpanded) {
             runCatching { sheetState.expand() }
         }
     }
 
-    // 一章底下的节全读过了，这一章在目录里也跟着变色（不用展开也看得出来）。
-    val doneGroups = remember(nodes, state.passed) {
-        val out = mutableSetOf<Int>()
-        nodes.forEachIndexed { index, node ->
-            if (!node.group) return@forEachIndexed
-            var j = index + 1
-            var any = false
-            var all = true
-            while (j < nodes.size && nodes[j].depth > node.depth) {
-                val child = nodes[j]
-                if (!child.group) {
-                    any = true
-                    if (child.step !in state.passed) all = false
-                }
-                j++
-            }
-            if (any && all) out += index
-        }
-        out
+    // 章节的读完 / 在读 / 读了一半状态：读完变色，在读和没读完的用强调色方框圈出来
+    val marks = remember(nodes, state.passed, currentIndex) {
+        outlineMarks(nodes, state.passed, currentIndex)
     }
 
     // 打开时把当前这节滚到眼前，省得每次自己找。
@@ -201,7 +187,8 @@ fun StepDirectorySheet(
                         OutlineRow(
                             node = node,
                             current = !node.group && node.step == currentIndex,
-                            passed = if (node.group) index in doneGroups else node.step in state.passed,
+                            passed = if (node.group) index in marks.done else node.step in state.passed,
+                            framed = if (node.group) index in marks.framed else node.step == currentIndex,
                             open = expanded.contains(index),
                             onClick = {
                                 if (node.group) {
@@ -234,6 +221,7 @@ private fun OutlineRow(
     node: OutlineNode,
     current: Boolean,
     passed: Boolean,
+    framed: Boolean,
     open: Boolean,
     onClick: () -> Unit,
 ) {
@@ -243,6 +231,7 @@ private fun OutlineRow(
     // 序号框、字号都走 skin 的刻度：全局字号调大，目录跟着一起大。
     val box = skin.ui(28f)
     val titleSize = skin.bodySize * 0.94f
+    val shape = RoundedCornerShape(skin.radiusChoice)
     Row(
         Modifier
             .fillMaxWidth()
@@ -252,11 +241,15 @@ private fun OutlineRow(
                 when {
                     current -> skin.accentSoft
                     passed -> skin.accentSoft.copy(alpha = 0.45f)
+                    framed -> skin.accentSoft.copy(alpha = 0.35f)
                     else -> skin.bg
                 },
-                RoundedCornerShape(skin.radiusChoice),
+                shape,
             )
-            .clip(RoundedCornerShape(skin.radiusChoice))
+            .let { base ->
+                if (framed) base.border(1.5.dp, skin.accent, shape) else base
+            }
+            .clip(shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = if (node.group) 10.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -266,7 +259,7 @@ private fun OutlineRow(
             Icon(
                 Icons.Rounded.ChevronRight,
                 contentDescription = if (open) "收起" else "展开",
-                tint = if (passed) skin.accent else skin.sub,
+                tint = if (passed || framed) skin.accent else skin.sub,
                 modifier = Modifier
                     .size(skin.ui(14f))
                     .rotate(angle),
@@ -278,7 +271,7 @@ private fun OutlineRow(
                 fontWeight = FontWeight.Medium,
                 color = when {
                     current -> skin.accentDeep
-                    passed -> skin.accent
+                    passed || framed -> skin.accent
                     else -> skin.text
                 },
                 maxLines = 2,
@@ -357,6 +350,37 @@ private fun visibleOf(nodes: List<OutlineNode>, expanded: Set<Int>): List<Int> {
         if (node.group && !expanded.contains(index)) hiddenAt = node.depth
     }
     return out
+}
+
+/** 目录里每一章的状态：读完的（变色）、圈方框的（正在读的 / 读了一半的）。 */
+internal data class OutlineMarks(val done: Set<Int>, val framed: Set<Int>)
+
+/**
+ * 一章算「读了一半」：底下有节读过（step in passed），也有节没读过。
+ * 算「正在读」：当前这一节落在它的子树里——哪怕这章早就读完了，重读时照样圈出来。
+ */
+internal fun outlineMarks(nodes: List<OutlineNode>, passed: Set<Int>, currentIndex: Int): OutlineMarks {
+    val done = mutableSetOf<Int>()
+    val framed = mutableSetOf<Int>()
+    nodes.forEachIndexed { index, node ->
+        if (!node.group) return@forEachIndexed
+        var j = index + 1
+        var total = 0
+        var read = 0
+        var hasCurrent = false
+        while (j < nodes.size && nodes[j].depth > node.depth) {
+            val child = nodes[j]
+            if (!child.group) {
+                total++
+                if (child.step in passed) read++
+                if (child.step == currentIndex) hasCurrent = true
+            }
+            j++
+        }
+        if (total > 0 && read == total) done += index
+        if (hasCurrent || (read > 0 && read < total)) framed += index
+    }
+    return OutlineMarks(done, framed)
 }
 
 /**

@@ -6,6 +6,7 @@ import com.voyarina.caliedu.ui.UiStyle
 import com.voyarina.caliedu.ui.inlineMarkdown
 import com.voyarina.caliedu.ui.isArtBlock
 import com.voyarina.caliedu.ui.parseArt
+import com.voyarina.caliedu.ui.wrapCode
 import com.voyarina.caliedu.ui.parseMarkdown
 import com.voyarina.caliedu.ui.skinOf
 import com.voyarina.caliedu.ui.stepBadge
@@ -115,5 +116,24 @@ class MarkdownTest {
         val s = inlineMarkdown("价格 ` 没闭合", skinOf(UiStyle.PRINT))
         assertEquals("价格 ` 没闭合", s.text)
         assertTrue(s.text.none { it in '\u0001'..'\u0003' })
+    }
+
+    @Test
+    fun codeWrapKeepsTokensAndMovesAlignedCommentDown() {
+        // 截图里那两行：长串空格后的注释整段挪到下一行，`sum += 1;` 不再被拆成 `sum +=` / `1;`
+        val sum = "        sum += 1;                     /* \u95f0\u5e74\u4e14\u5df2\u8fc7 2 \u6708\uff0c\u8865\u4e00\u5929 */"
+        assertEquals(
+            "        sum += 1;\n/* \u95f0\u5e74\u4e14\u5df2\u8fc7 2 \u6708\uff0c\u8865\u4e00\u5929 */",
+            wrapCode(sum, 33),
+        )
+        // `m++)`、`+=` 这类记号绝不拆开
+        val loop = wrapCode(
+            "    for (int m = 1; m < month; m++)   /* \u628a\u524d month-1 \u4e2a\u6708\u7684\u5929\u6570\u52a0\u8d77\u6765 */",
+            33,
+        )
+        assertTrue("不能出现 m+ / ++) 这种断法：$loop", loop.lines().none { it.endsWith("m+") || it.startsWith("+)") })
+        assertTrue("m++ 要留在一起：$loop", loop.contains("m++)"))
+        // 放得下的行一字不动
+        assertEquals("int a = 1;", wrapCode("int a = 1;", 33))
     }
 }

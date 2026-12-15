@@ -839,6 +839,160 @@ internal fun isArtBlock(lang: String, code: String): Boolean {
 /** 只是「不写语言」的围栏标签；非字符画时按普通文字折行。 */
 private val PLAIN_LANGS = setOf("text", "txt", "plain", "plaintext")
 
+/**
+ * 代码 / 纯文本块：照旧自动折行，但只在空白处断，不拆记号。
+ *
+ * Compose 自带的折行会断在 `+`、`+=` 这类运算符后面：`for (...; m++)` 被拆成
+ * `m+` / `++)`，`sum += 1;` 后面隔了一长串空格再跟注释时，`1;` 会被甩到下一行。
+ * 这里自己按「格」量宽度，只在空白处折：注释前的空格是断点，`sum += 1;` 留在上一行、
+ * 注释整段挪到下一行；`m++`、`+=`、`1;` 这类记号不拆开（单个记号比一整行还长才硬断）。
+ */
+@Composable
+private fun CodeLines(code: String, lang: String, skin: Skin) {
+    val styled = remember(code, lang, skin) { CodeHi.highlight(code, lang, skin) }
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val widthPx = constraints.maxWidth
+        val wrapped = remember(styled, widthPx, skin) {
+            val probe = TextStyle(fontFamily = skin.mono, fontSize = skin.fs(12.5f))
+            val cellW = measurer.measure("MMMMMMMMMM", probe, softWrap = false).size.width / 10f
+            val cols = if (cellW > 0f) (widthPx / cellW).toInt() else 40
+            wrapAnnotated(styled, cols)
+        }
+        Text(
+            text = wrapped,
+            fontFamily = skin.mono,
+            fontSize = skin.fs(12.5f),
+            lineHeight = skin.fs(20f),
+            softWrap = false,
+        )
+    }
+}
+
+/** 折行后的一行在原文里的范围（end 不含）。 */
+internal data class CodeSlice(val start: Int, val end: Int)
+
+/** 把代码按「格」折行（宽字符占两格，只在空白处断），返回每一行对应的原文区间。 */
+internal fun wrapCodeRanges(code: String, maxCols: Int): List<CodeSlice> {
+    val cols = maxCols.coerceAtLeast(8)
+    val out = mutableListOf<CodeSlice>()
+    var lineStart = 0
+    while (true) {
+        val nl = code.indexOf('\n', lineStart)
+        val lineEnd = if (nl < 0) code.length else nl
+        wrapLine(code, lineStart, lineEnd, cols, out)
+        if (nl < 0) break
+        lineStart = nl + 1
+    }
+    return out
+}
+
+/** 折行后的纯文本（测试用）。 */
+internal fun wrapCode(code: String, maxCols: Int): String =
+    wrapCodeRanges(code, maxCols).joinToString("\n") { code.substring(it.start, it.end) }
+
+/** 保留高亮样式的折行：在原文上找断点，再把切片拼回来。 */
+internal fun wrapAnnotated(src: AnnotatedString, maxCols: Int): AnnotatedString {
+    val slices = wrapCodeRanges(src.text, maxCols)
+    val lines = src.text.count { it == '\n' } + 1
+    if (slices.size <= lines) return src
+    val b = AnnotatedString.Builder()
+    slices.forEachIndexed { index, slice ->
+        if (index > 0) b.append('\n')
+        if (slice.end > slice.start) b.append(src.subSequence(slice.start, slice.end))
+    }
+    return b.toAnnotatedString()
+}
+
+/** 从 [from, to) 里找第一个前面隔着空白的行尾注释（块注释开头或双斜杠）。 */
+private fun commentStart(code: String, from: Int, to: Int): Int? {
+    var i = from + 1
+    while (i < to - 1) {
+        if (code[i] == '/' && (code[i + 1] == '*' || code[i + 1] == '/') &&
+            (code[i - 1] == ' ' || code[i - 1] == '\t')
+        ) return i
+        i++
+    }
+    return null
+}
+
+/** 这段文字在等宽格里占几格：宽字符两格，制表符四格。 */
+private fun cellWidth(code: String, from: Int, to: Int): Int {
+    var w = 0
+    var i = from
+    while (i < to) {
+        val cp = code.codePointAt(i)
+        val n = Character.charCount(cp)
+        w += when {
+            cp == '\t'.code -> 4
+            isWide(cp) -> 2
+            else -> 1
+        }
+        i += n
+    }
+    return w
+}
+
+private fun wrapLine(code: String, start: Int, end: Int, cols: Int, out: MutableList<CodeSlice>) {
+    if (start == end) {
+        out += CodeSlice(start, start)
+        return
+    }
+    var pos = start
+    while (pos < end) {
+        // 行尾跟的注释（中间隔了空白）：代码本身放得下、连注释放不下时，
+        // 断在注释前，整段注释挪到下一行——而不是把 `sum += 1;` 拆成两截。
+        val commentAt = commentStart(code, pos, end)
+        if (commentAt != null) {
+            var head = commentAt
+            while (head > pos && (code[head - 1] == ' ' || code[head - 1] == '\t')) head--
+            val headWidth = cellWidth(code, pos, head)
+            if (head > pos && headWidth <= cols &&
+                headWidth + cellWidth(code, commentAt, end) > cols
+            ) {
+                out += CodeSlice(pos, head)
+                pos = commentAt
+                continue
+            }
+        }
+        var width = 0
+        var i = pos
+        while (i < end) {
+            val cp = code.codePointAt(i)
+            val n = Character.charCount(cp)
+            val w = when {
+                cp == '\t'.code -> 4
+                isWide(cp) -> 2
+                else -> 1
+            }
+            if (width + w > cols) break
+            width += w
+            i += n
+        }
+        if (i >= end) {
+            out += CodeSlice(pos, end)
+            return
+        }
+        // 正好断在空白上就地断；否则往前找最近的空白，把整个记号挪到下一行
+        val atSpace = code[i] == ' ' || code[i] == '\t'
+        val cut = if (atSpace) {
+            i
+        } else {
+            var j = i - 1
+            while (j > pos && code[j] != ' ' && code[j] != '\t') j--
+            if (j > pos && (code[j] == ' ' || code[j] == '\t')) j else i
+        }
+        var trimmed = cut
+        while (trimmed > pos && (code[trimmed - 1] == ' ' || code[trimmed - 1] == '\t')) trimmed--
+        if (trimmed > pos) out += CodeSlice(pos, trimmed)
+        // 跳过断点处的空白；全是空白的行到这儿就结束了
+        var next = cut
+        while (next < end && (code[next] == ' ' || code[next] == '\t')) next++
+        if (next <= pos) next = minOf(end, i.coerceAtLeast(pos + 1))
+        pos = next
+    }
+}
+
 /** 制表符、方块、箭头：字符画里才会成串出现的那些字。 */
 private const val ART_GLYPHS = "─│┌┐└┘├┤┬┴┼━┃═║╔╗╚╝╠╣╦╩╬→←↑↓⇒⇐▶◀●○■□"
 
@@ -930,27 +1084,8 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
                     drawArt(art, skin.codePlain)
                 }
             }
-        } else if (tag != null || lang.trim().lowercase() in PLAIN_LANGS) {
-            // 运行结果 / 推断输出是成句的文字，照旧折行
-            Text(
-                text = CodeHi.highlight(code, codeLang, skin),
-                fontFamily = skin.mono,
-                fontSize = skin.fs(12.5f),
-                lineHeight = skin.fs(20f),
-                softWrap = true,
-            )
         } else {
-            // 代码块不折行：自动折行会把 `m++`、`sum += 1` 从中间断开，
-            // 保留作者写的行、放不下就横着拖，跟编辑器里看到的一致。
-            Box(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
-                Text(
-                    text = CodeHi.highlight(code, codeLang, skin),
-                    fontFamily = skin.mono,
-                    fontSize = skin.fs(12.5f),
-                    lineHeight = skin.fs(20f),
-                    softWrap = false,
-                )
-            }
+            CodeLines(code, codeLang, skin)
         }
     }
 
