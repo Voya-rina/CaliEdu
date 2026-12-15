@@ -901,8 +901,10 @@ private fun CodeLines(code: String, lang: String, skin: Skin) {
                 while (j + 1 < rows.size && rows[j + 1].group == rows[i].group) j++
                 if (j > i) {
                     val baseCells = rows[i].baseIndentCells
-                    // 放在原行代码内容的左侧（跟着缩进），和代码留一点空，不贴着字
-                    val x = (baseCells * cellW - 8.dp.toPx()).coerceAtLeast(3.dp.toPx())
+                    // 放在原行代码内容的左侧（跟着缩进），和代码留 6dp 空。
+                    // 顶格代码也走同一个偏移：必须允许落到内容左缘外（代码块自己的 13dp 内边距里），
+                    // 否则会被钳回内容区、压在第一个字上。
+                    val x = baseCells * cellW - 6.dp.toPx()
                     drawLine(
                         color = guide,
                         start = Offset(x, i * lineH + 2.dp.toPx()),
