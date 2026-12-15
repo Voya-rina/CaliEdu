@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -75,6 +76,8 @@ fun ReadingView(
 
         itemsIndexed(plan.steps) { index, brief ->
             val content = state.contents[brief.n]
+            // 节号方框跟目录同一套：标题自带编号就用标题的，没有才写顺序号。
+            val (badge, label) = remember(brief.title, brief.n) { stepBadge(brief.title, brief.n) }
             // 章标题已经在正文最上面当大标题排着了，就不再重复一行小字。
             val body = content?.blocks?.joinToString("\n\n") { it.md }.orEmpty()
             val caption = captions[index]?.takeIf { !body.trimStart().startsWith("#") }
@@ -91,22 +94,25 @@ fun ReadingView(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val long = badge.length > 2
                     Box(
                         Modifier
-                            .size(22.dp)
-                            .background(skin.accentSoft, RoundedCornerShape(6.dp)),
+                            .height(22.dp)
+                            .widthIn(min = 22.dp)
+                            .background(skin.accentSoft, RoundedCornerShape(6.dp))
+                            .padding(horizontal = if (long) 5.dp else 0.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            brief.n.toString(),
-                            fontSize = skin.fs(11f),
+                            badge,
+                            fontSize = skin.fs(if (long) 10.5f else 11f),
                             fontWeight = FontWeight.Bold,
                             color = skin.accent,
                         )
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        brief.title,
+                        label,
                         fontSize = skin.stepTitleSize * 0.85f,
                         fontWeight = skin.stepTitleWeight,
                         color = if (skin.style == UiStyle.PRINT) skin.accentDeep else skin.text,

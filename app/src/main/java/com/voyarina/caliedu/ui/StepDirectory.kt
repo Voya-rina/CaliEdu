@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -236,11 +237,14 @@ private fun OutlineRow(
                 modifier = Modifier.weight(1f),
             )
         } else {
-            // 序号方框：和通读页每节头上的那个是同一套形制（圆角方块 + 粗体数字），
-            // 现在统一放大一档，扫目录时一眼能数到第几节。
+            // 徽标优先用标题自带的编号（0.1 / 17.2），没有编号的才退回第几节。
+            val (badge, label) = remember(node.title, node.step) { stepBadge(node.title, node.step) }
+            // 徽标宽度跟着编号长度走：单个数字仍是原来的方框，「0.1」这种往两边撑开。
+            val long = badge.length > 2
             Box(
                 Modifier
-                    .size(box)
+                    .height(box)
+                    .widthIn(min = box)
                     .background(
                         when {
                             current -> skin.accent
@@ -248,12 +252,13 @@ private fun OutlineRow(
                             else -> skin.codeBg
                         },
                         RoundedCornerShape(box * 0.28f),
-                    ),
+                    )
+                    .padding(horizontal = if (long) 6.dp else 0.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    "${node.step + 1}",
-                    fontSize = skin.fs(13f),
+                    badge,
+                    fontSize = skin.fs(if (long) 12f else 13f),
                     fontWeight = FontWeight.Bold,
                     color = when {
                         current -> skin.onAccent
@@ -264,7 +269,7 @@ private fun OutlineRow(
             }
             Spacer(Modifier.width(11.dp))
             Text(
-                node.title,
+                label,
                 fontSize = titleSize,
                 color = if (current) skin.accentDeep else skin.text,
                 maxLines = 2,
@@ -304,3 +309,24 @@ private fun visibleOf(nodes: List<OutlineNode>, expanded: Set<Int>): List<Int> {
     }
     return out
 }
+
+/**
+ * 标题自带编号就把它当徽标，目录里不再另编顺序号；没编号的才退回第几节。
+ *
+ * 返回 (徽标, 去掉编号后的标题)：`0.1 你写的字` -> `("0.1", "你写的字")`，
+ * `8 个基本类型` 这种开头像数字、实际不是章节编号的（三位数、两位以上不跟点的）不动。
+ */
+internal fun stepBadge(title: String, step: Int): Pair<String, String> {
+    val m = leadingBadge.find(title) ?: dottedBadge.find(title)
+    if (m != null) {
+        val rest = m.groupValues[2].trim()
+        if (rest.isNotEmpty()) return m.groupValues[1] to rest
+    }
+    return "${step + 1}" to title
+}
+
+/** `0.1`、`17.2`、`1.2.3` 这种带点的层级编号。 */
+private val leadingBadge = Regex("""^\s*(\d{1,2}(?:[.．]\d+)+)[.．、)）]?[\s\u3000]+(.+)$""")
+
+/** `1. 标题`、`2、标题`：单个数字只有跟着标点才算编号，免得把「8 个定时器」当成第八节。 */
+private val dottedBadge = Regex("""^\s*(\d{1,2})[.．、)）][\s\u3000]+(.+)$""")

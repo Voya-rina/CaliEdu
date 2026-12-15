@@ -41,13 +41,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -57,6 +56,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -401,11 +401,7 @@ private fun quizTextOf(node: MdNode): String? = when (node) {
 }
 
 fun inlineMarkdown(source: String, skin: Skin): AnnotatedString {
-    // \u0003 是转义后的字面美元号：\$5 应该原样显示 $5，不能和公式的 $ 配对。
-    val text = repairNewlines(source)
-        .replace("\\$", "\u0003")
-        .replace("**", "\u0001")
-        .replace("`", "\u0002")
+    val text = inlineTokens(source)
     val out = AnnotatedString.Builder()
     var bold = false
     var i = 0
@@ -515,6 +511,58 @@ fun inlineMarkdown(source: String, skin: Skin): AnnotatedString {
 }
 
 /**
+ * 把行内标记一次性换成单字符占位符，交给 [inlineMarkdown] 逐字扫描。
+ *
+ * \u0001 = `**`，\u0002 = 行内代码的起止，\u0003 = 转义的 `\$`（显示成字面 `$`）。
+ * 代码段必须最先切出来，并且里面的内容一个字都不动：既不做 `**` 与 `\$` 的转换，
+ * 也不跑 [repairNewlines]（`'\n'` 写在反引号里就是两个字符的反斜杠 n）。
+ * 否则 `int **pp` 的 `**` 会变成粗体开关，一个落单就串到段尾，代码本身也被吃掉。
+ */
+internal fun inlineTokens(source: String): String {
+    val out = StringBuilder(source.length + 8)
+    var i = 0
+    while (i < source.length) {
+        val tick = source.indexOf('`', i)
+        val close = if (tick >= 0) source.indexOf('`', tick + 1) else -1
+        if (tick < 0 || close < 0) {
+            // 没有配对的 ` 就当普通字符，照常处理剩下的正文
+            out.append(escapeInline(repairNewlines(source.substring(i))))
+            break
+        }
+        out.append(escapeInline(repairNewlines(source.substring(i, tick))))
+        out.append('\u0002').append(source, tick + 1, close).append('\u0002')
+        i = close + 1
+    }
+    return out.toString()
+}
+
+/** 行内代码之外的 `\$` → 字面美元号，`**` → 粗体开关。 */
+private fun escapeInline(text: String): String {
+    if (!text.contains('\\') && !text.contains('*')) return text
+    val out = StringBuilder(text.length + 4)
+    var i = 0
+    while (i < text.length) {
+        when {
+            text[i] == '\\' && text.getOrNull(i + 1) == '$' -> {
+                out.append('\u0003')
+                i += 2
+            }
+
+            text[i] == '*' && text.getOrNull(i + 1) == '*' -> {
+                out.append('\u0001')
+                i += 2
+            }
+
+            else -> {
+                out.append(text[i])
+                i++
+            }
+        }
+    }
+    return out.toString()
+}
+
+/**
  * 一对 `$` 之间的内容到底是不是公式。
  *
  * 中文段落里美元号更常见的是钱：`价格 $5，另一件 $8` 如果当公式算，
@@ -597,74 +645,107 @@ fun Markdown(source: String, modifier: Modifier = Modifier) {
     val skin = LocalSkin.current
     val nodes = remember(source) { parseMarkdown(source) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (skin.justify) 9.dp else 11.dp)) {
-        nodes.forEach { node ->
-            when (node) {
-                is MdNode.Head -> HeadBlock(node, skin)
+        MarkdownNodes(nodes, skin)
+    }
+}
 
-                is MdNode.Para -> {
-                    val styled = remember(node.text, skin) { inlineMarkdown(node.text, skin) }
-                    Text(
-                        text = styled,
-                        fontSize = skin.bodySize,
-                        lineHeight = skin.bodyLine,
-                        color = skin.text,
-                        textAlign = if (skin.justify) TextAlign.Justify else TextAlign.Start,
-                    )
-                }
+/** 一组节点照原样排下来。引用块里如果塞的是表格 / 列表 / 代码，也复用这一套。 */
+@Composable
+private fun MarkdownNodes(nodes: List<MdNode>, skin: Skin) {
+    nodes.forEach { node ->
+        when (node) {
+            is MdNode.Head -> HeadBlock(node, skin)
 
-                is MdNode.Quiz -> QuizCard(node, skin)
-
-                is MdNode.Bullet -> Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    node.items.forEach { item ->
-                        val styled = remember(item, skin) { inlineMarkdown(item, skin) }
-                        Row {
-                            Text(
-                                text = if (node.ordered) "" else "·",
-                                fontSize = skin.bodySize,
-                                lineHeight = skin.bodyLine,
-                                color = skin.accent,
-                                modifier = Modifier.width(if (node.ordered) 0.dp else 14.dp),
-                            )
-                            Text(
-                                text = styled,
-                                fontSize = skin.bodySize,
-                                lineHeight = skin.bodyLine,
-                                color = skin.text,
-                            )
-                        }
-                    }
-                }
-
-                is MdNode.Code -> CodeBlock(node.lang, node.code, skin)
-
-                is MdNode.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-                    Box(
-                        Modifier
-                            .width(3.dp)
-                            .fillMaxHeight()
-                            .background(if (skin.style == UiStyle.PRINT) skin.amber else skin.line)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    val styled = remember(node.text, skin) { inlineMarkdown(node.text, skin) }
-                    Text(
-                        text = styled,
-                        fontSize = skin.bodySize * 0.97f,
-                        lineHeight = skin.bodyLine,
-                        color = skin.sub,
-                    )
-                }
-
-                is MdNode.Table -> TableBlock(node, skin)
-
-                is MdNode.Math -> Derivation(node.tex, skin)
-
-                MdNode.Rule -> Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(skin.line)
+            is MdNode.Para -> {
+                val styled = remember(node.text, skin) { inlineMarkdown(node.text, skin) }
+                Text(
+                    text = styled,
+                    fontSize = skin.bodySize,
+                    lineHeight = skin.bodyLine,
+                    color = skin.text,
+                    textAlign = if (skin.justify) TextAlign.Justify else TextAlign.Start,
                 )
             }
+
+            is MdNode.Quiz -> QuizCard(node, skin)
+
+            is MdNode.Bullet -> Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                node.items.forEach { item ->
+                    val styled = remember(item, skin) { inlineMarkdown(item, skin) }
+                    Row {
+                        Text(
+                            text = if (node.ordered) "" else "·",
+                            fontSize = skin.bodySize,
+                            lineHeight = skin.bodyLine,
+                            color = skin.accent,
+                            modifier = Modifier.width(if (node.ordered) 0.dp else 14.dp),
+                        )
+                        Text(
+                            text = styled,
+                            fontSize = skin.bodySize,
+                            lineHeight = skin.bodyLine,
+                            color = skin.text,
+                        )
+                    }
+                }
+            }
+
+            is MdNode.Code -> CodeBlock(node.lang, node.code, skin)
+
+            is MdNode.Quote -> QuoteBlock(node, skin)
+
+            is MdNode.Table -> TableBlock(node, skin)
+
+            is MdNode.Math -> Derivation(node.tex, skin)
+
+            MdNode.Rule -> Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(skin.line)
+            )
+        }
+    }
+}
+
+/**
+ * 引用块：左边一道竖线，里面照常排版。
+ *
+ * 讲义里常用 `>` 把一整段知识框起来，框里常常是表格、列表或者相邻的两段话。
+ * 原来把整块按一行普通文字交给 inlineMarkdown，表格就成了 `| 装几个值 | 1 个 |` 这样的字面量。
+ * 所以这里先按同样的规则把块内再解析一遍：是整块内容就交给节点渲染，是纯文字才走单行排版。
+ * 竖线用 drawBehind 画——比 IntrinsicSize 那一套稳，块里有表格也量得出高度。
+ */
+@Composable
+private fun QuoteBlock(node: MdNode.Quote, skin: Skin) {
+    val inner = remember(node.text) { parseMarkdown(node.text) }
+    val blocky = inner.any {
+        it is MdNode.Table || it is MdNode.Code || it is MdNode.Bullet ||
+            it is MdNode.Head || it is MdNode.Math || it is MdNode.Quiz || it is MdNode.Rule
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                drawRect(
+                    color = if (skin.style == UiStyle.PRINT) skin.amber else skin.line,
+                    size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height),
+                )
+            }
+            .padding(start = 15.dp)
+    ) {
+        if (blocky) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MarkdownNodes(inner, skin)
+            }
+        } else {
+            val styled = remember(node.text, skin) { inlineMarkdown(node.text, skin) }
+            Text(
+                text = styled,
+                fontSize = skin.bodySize * 0.97f,
+                lineHeight = skin.bodyLine,
+                color = skin.sub,
+            )
         }
     }
 }
@@ -729,6 +810,31 @@ private fun HeadBlock(node: MdNode.Head, skin: Skin) {
     }
 }
 
+/**
+ * 这一块要不要当字符画对待。
+ *
+ * 只认「没写语言」远远不够：教材里的流程图、知识地图常常是 ```text 包起来的——
+ * `text` 只是在说「这不是代码」，不代表它是一条能折行的普通文字。
+ * 所以再看一眼内容：有制表符/箭头这类图字、有几行明显偏宽、或者成列对齐（行内连着两个空格）。
+ */
+internal fun isArtBlock(lang: String, code: String): Boolean {
+    val tag = lang.trim().lowercase()
+    if (tag.isEmpty()) return true
+    if (tag != "text" && tag != "txt" && tag != "plain" && tag != "plaintext") return false
+    var glyphs = 0
+    var wide = 0
+    var columns = 0
+    code.lines().forEach { line ->
+        glyphs += line.count { it in ART_GLYPHS }
+        if (line.length >= 44) wide++
+        if (line.contains("  ")) columns++
+    }
+    return glyphs >= 4 || wide >= 2 || (wide >= 1 && columns >= 3)
+}
+
+/** 制表符、方块、箭头：字符画里才会成串出现的那些字。 */
+private const val ART_GLYPHS = "─│┌┐└┘├┤┬┴┼━┃═║╔╗╚╝╠╣╦╩╬→←↑↓⇒⇐▶◀●○■□"
+
 @Composable
 private fun CodeBlock(lang: String, code: String, skin: Skin) {
     val tag = when {
@@ -743,9 +849,8 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
         else -> null
     }
     val codeLang = if (tag != null) "text" else lang
-    // 没写语言的块：多半是字符画、目录树、运行日志。这类东西一折行就全乱，
-    // 所以不折、横着拖，另给一个放大镜——两指一张，整幅图才看得清。
-    val plain = lang.isBlank()
+    // 字符画（流程图、目录树）：一折行就全乱，所以不折、横着拖，另给一个放大镜。
+    val plain = isArtBlock(lang, code)
     val shape = RoundedCornerShape(skin.radiusBlock)
     val decorated = Modifier
         .fillMaxWidth()
@@ -810,14 +915,13 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
         Spacer(Modifier.height(5.dp))
         if (plain) {
             // 横向拖动而不是折行：字符画的每一列都得对齐，折一次就散了。
+            // 也不走行排版：按格宽自己画，汉字占两格，竖线才落在作者写的那一列上。
+            val art = rememberArt(code, skin, skin.fs(12.5f))
+            val density = LocalDensity.current
             Box(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
-                Text(
-                    text = CodeHi.highlight(code, codeLang, skin),
-                    fontFamily = skin.mono,
-                    fontSize = skin.fs(12.5f),
-                    lineHeight = skin.fs(20f),
-                    softWrap = false,
-                )
+                Canvas(Modifier.size(with(density) { art.width.toDp() }, with(density) { art.height.toDp() })) {
+                    drawArt(art, skin.codePlain)
+                }
             }
         } else {
             Text(
@@ -841,22 +945,14 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
  * 一张流程图摊在手机上是没法读的：一屏只能看到十来列，剩下的要靠拖。
  * 打开时先缩到「整幅都能看见」，再两指放大到自己顺眼的大小、单指拖着走。
  *
- * 缩放平移都自己算了再交给画布画，不用 graphicsLayer：图的排版宽度按不折行量出来，
+ * 缩放平移都自己算了再交给画布画，不用 graphicsLayer：图画在固定大小的格子上，
  * 视口只管裁切和定位——否则一幅宽过屏幕的图会被先裁掉一半，放大也只看得到剩下那半。
+ * 底和字都跟着当前皮肤走：浅色模式是纸底黑字，深色模式是深底亮字，不再硬切成一深一浅。
  */
 @Composable
 private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
-    val dark = skin.bg.luminance() > 0.5f
-    val ink = if (dark) Color(0xFFE5E7EB) else skin.text
-    val style = remember(skin, ink) {
-        TextStyle(
-            fontFamily = skin.mono,
-            fontSize = skin.fs(11.5f),
-            lineHeight = skin.fs(17f),
-            color = ink,
-        )
-    }
-    val measurer = rememberTextMeasurer()
+    val art = rememberArt(code, skin, skin.fs(12.5f))
+    val ink = skin.codePlain
     val pad = with(LocalDensity.current) { 26.dp.toPx() }
 
     Dialog(
@@ -867,19 +963,16 @@ private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .background((if (dark) Color(0xFF0B0C10) else skin.bg).copy(alpha = 0.98f)),
+                .background(skin.bg),
             contentAlignment = Alignment.Center,
         ) {
             val viewW = constraints.maxWidth.toFloat()
             val viewH = constraints.maxHeight.toFloat()
-            val layout = remember(code, style, viewW, viewH) {
-                measurer.measure(AnnotatedString(code), style, softWrap = false)
-            }
-            val contentW = layout.size.width.toFloat().coerceAtLeast(1f)
-            val contentH = layout.size.height.toFloat().coerceAtLeast(1f)
+            val contentW = art.width
+            val contentH = art.height
             // 开屏先让整幅图都进来；最小只缩到三成，再小字就成了一条灰线，不如让人横着拖。
             val fit = minOf(1f, (viewW - pad) / contentW, (viewH - pad) / contentH)
-                .coerceAtLeast(0.3f)
+                .coerceAtLeast(0.25f)
             var scale by remember(code, fit) { mutableStateOf(fit) }
             var offset by remember(code) { mutableStateOf(Offset.Zero) }
 
@@ -890,7 +983,7 @@ private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
             }
 
             fun zoomTo(next: Float) {
-                val target = next.coerceIn(fit * 0.9f, fit * 8f)
+                val target = next.coerceIn(fit * 0.9f, maxOf(fit * 8f, 3f))
                 // 按钮以屏幕中心为锚点缩放
                 offset = clamp(offset * (target / scale), target)
                 scale = target
@@ -899,9 +992,9 @@ private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
             Canvas(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(code, viewW, viewH) {
+                    .pointerInput(code, viewW, viewH, fit) {
                         detectTransformGestures { centroid, pan, zoom, _ ->
-                            val next = (scale * zoom).coerceIn(fit * 0.9f, fit * 8f)
+                            val next = (scale * zoom).coerceIn(fit * 0.9f, maxOf(fit * 8f, 3f))
                             val center = Offset(viewW / 2f, viewH / 2f)
                             // 双指中心底下的那行字要留在原地，不然一放大就跑出屏
                             val anchor = centroid - center
@@ -915,7 +1008,7 @@ private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
                 val top = (size.height - contentH * scale) / 2f + offset.y
                 translate(left, top) {
                     scale(scale, scale, pivot = Offset.Zero) {
-                        drawText(layout, color = ink)
+                        drawArt(art, ink)
                     }
                 }
             }
@@ -937,17 +1030,109 @@ private fun CodeZoom(code: String, skin: Skin, onDismiss: () -> Unit) {
 @Composable
 private fun ZoomKey(label: String, onClick: () -> Unit) {
     val skin = LocalSkin.current
-    // 放大镜里底色是深是浅由当前皮肤决定，按键跟着走同一个调子
-    val dark = skin.bg.luminance() > 0.5f
-    val fg = if (dark) Color(0xFFE5E7EB) else skin.text
     Box(
         Modifier
             .size(skin.ui(34f))
-            .background(fg.copy(alpha = 0.12f), CircleShape)
+            .background(skin.text.copy(alpha = 0.10f), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontSize = skin.fs(15f), color = fg)
+        Text(label, fontSize = skin.fs(15f), color = skin.text)
+    }
+}
+
+/** 字符画里一个非空白字符：第几行、从第几格起、占几格。 */
+internal data class ArtCell(val row: Int, val col: Int, val cells: Int, val text: String)
+
+internal data class ArtGrid(val cols: Int, val rows: Int, val cells: List<ArtCell>)
+
+/**
+ * 把字符画拆成「第几行第几列」的格子。
+ *
+ * 电脑上的等宽字体里汉字正好顶两个字母宽，作者就按这个格数摆竖线和对齐；
+ * 手机上汉字回退到系统字体，比两个字母略窄，整行交给 Text 排版时每过一个汉字就
+ * 往前缩一点，越往右错得越多。这里不交给行排版：自己数格子，每格定宽、汉字占两格，
+ * 每格里的字居中画，竖线就都落回作者写的那一列上。
+ */
+internal fun parseArt(code: String): ArtGrid {
+    val cells = mutableListOf<ArtCell>()
+    var maxCol = 0
+    val lines = code.split('\n')
+    lines.forEachIndexed { row, raw ->
+        val line = raw.trimEnd('\r')
+        var col = 0
+        var i = 0
+        while (i < line.length) {
+            val cp = line.codePointAt(i)
+            val n = Character.charCount(cp)
+            val text = line.substring(i, i + n)
+            i += n
+            when {
+                cp == '\t'.code -> col += 4 - col % 4
+                // 变体选择符、零宽连字不占格
+                cp == 0xFE0F || cp == 0xFE0E || cp == 0x200B || cp == 0x200D -> Unit
+                else -> {
+                    val cellsWide = if (isWide(cp)) 2 else 1
+                    if (cp != ' '.code) cells += ArtCell(row, col, cellsWide, text)
+                    col += cellsWide
+                }
+            }
+        }
+        if (col > maxCol) maxCol = col
+    }
+    return ArtGrid(maxCol, lines.size.coerceAtLeast(1), cells)
+}
+
+/** 东亚宽字符：汉字、假名、谚文、全角标点，在等宽格里都占两格。 */
+private fun isWide(cp: Int): Boolean = when (cp) {
+    in 0x1100..0x115F, in 0x2E80..0x303E, in 0x3041..0x33FF,
+    in 0x3400..0x4DBF, in 0x4E00..0x9FFF, in 0xA000..0xA4CF,
+    in 0xAC00..0xD7A3, in 0xF900..0xFAFF, in 0xFE30..0xFE4F,
+    in 0xFF00..0xFF60, in 0xFFE0..0xFFE6, in 0x1F300..0x1FAFF,
+    in 0x20000..0x3FFFD -> true
+    else -> false
+}
+
+/** 量好的一套字符画：格宽、行高、每个字形的排版结果，画的时候只做加法。 */
+private class ArtRender(
+    val grid: ArtGrid,
+    val cellW: Float,
+    val lineH: Float,
+    val layouts: Map<String, TextLayoutResult>,
+) {
+    val width: Float = grid.cols * cellW
+    val height: Float = grid.rows * lineH
+}
+
+@Composable
+private fun rememberArt(code: String, skin: Skin, size: TextUnit): ArtRender {
+    val measurer = rememberTextMeasurer()
+    val fontScale = LocalDensity.current.fontScale
+    // 字号、字体、系统字体缩放任一变动，量出来的格宽行高都得重算。
+    return remember(code, skin.mono, size, fontScale) {
+        val style = TextStyle(fontFamily = skin.mono, fontSize = size)
+        val grid = parseArt(code)
+        val layouts = grid.cells.map { it.text }.distinct()
+            .associateWith { measurer.measure(it, style, softWrap = false) }
+        // 一格宽取十个字母的平均，免得单字宽度被取整放大误差。
+        val cellW = (measurer.measure("MMMMMMMMMM", style, softWrap = false).size.width / 10f)
+            .coerceAtLeast(1f)
+        // 行高按「字母 + 制表线」这套量：竖线要上下接得上，行距不能比字形本身高。
+        val lineH = maxOf(
+            measurer.measure("M", style, softWrap = false).size.height,
+            measurer.measure("│─┌┼└", style, softWrap = false).size.height,
+        ).coerceAtLeast(1).toFloat()
+        ArtRender(grid, cellW, lineH, layouts)
+    }
+}
+
+/** 按格子逐个画字：宽字符在自己那两格里居中，窄字符在一格里居中。 */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArt(art: ArtRender, ink: Color) {
+    art.grid.cells.forEach { cell ->
+        val layout = art.layouts[cell.text] ?: return@forEach
+        val x = cell.col * art.cellW + (cell.cells * art.cellW - layout.size.width) / 2f
+        val y = cell.row * art.lineH + (art.lineH - layout.size.height) / 2f
+        drawText(layout, color = ink, topLeft = Offset(x, y))
     }
 }
 

@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.focus.onFocusChanged
@@ -233,6 +234,8 @@ fun LessonScreen(
     // 顶栏是实的一整条，占自己的位置，正文从它下面开始，不留空。
     // 底栏仍然浮在正文上：只有按键本身，空处透出文章——它的高度量出来交给正文当底部留白。
     var botH by remember { mutableIntStateOf(0) }
+    // onSizeChanged 报的是像素，拿去当 dp 用会平白放大两倍多——底部那一大块空白就是这么来的。
+    val botPad = with(LocalDensity.current) { botH.toDp() }
 
     Column(
         Modifier
@@ -292,7 +295,7 @@ fun LessonScreen(
                     listState = readingList,
                     onGenerate = onGenerate,
                     onFocusStep = onFocusStep,
-                    contentPadding = PaddingValues(top = 6.dp, bottom = botH.dp),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = botPad),
                 )
             } else {
                 Box(
@@ -342,7 +345,7 @@ fun LessonScreen(
                         onReview = onReview,
                         onRetry = onRetry,
                         dx = dx.value,
-                        contentPad = PaddingValues(bottom = botH.dp),
+                        contentPad = PaddingValues(bottom = botPad),
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
