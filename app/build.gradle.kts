@@ -35,8 +35,8 @@ android {
         applicationId = "com.voyarina.caliedu"
         minSdk = 31
         targetSdk = 36
-        versionCode = 21
-        versionName = "0.9.61"
+        versionCode = 22
+        versionName = "0.10.0"
 
         // Chaquopy 17 只提供 64 位运行时；x86_64 是留给模拟器的。
         // 注意：这里一旦写了 abiFilters，就不能再开 splits.abi（AGP 会判冲突）。

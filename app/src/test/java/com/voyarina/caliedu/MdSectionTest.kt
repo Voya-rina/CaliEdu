@@ -234,17 +234,23 @@ class MdSectionTest {
             OutlineNode("2.1", 1, 2),
             OutlineNode("2.2", 1, 3),
         )
-        // 只读完 1.1：第 1 章读了一半(框)，第 2 章还没开始
+        // 只读完 1.1：第 1 章既在读（1.5dp）也只读了一半；第 2 章还没开始
         val half = outlineMarks(nodes, passed = setOf(0), currentIndex = 1)
-        assertEquals(setOf(0), half.framed)
+        assertEquals(setOf(0), half.active)
+        assertEquals(setOf(0), half.partial)
         assertTrue(half.done.isEmpty())
-        // 第 1 章读完：变色；正在读 1.1（哪怕读完了）也要框出来；第 2 章在读 → 框
+        // 人已经在第 2 章了：第 1 章只剩「读了一半」（1dp），第 2 章是正在读（1.5dp）
+        val away = outlineMarks(nodes, passed = setOf(0), currentIndex = 2)
+        assertEquals(setOf(3), away.active)
+        assertEquals(setOf(0), away.partial)
+        // 第 1 章读完：变色；回去重读 1.1，仍算正在读；第 2 章此时不算读了一半
         val done = outlineMarks(nodes, passed = setOf(0, 1), currentIndex = 0)
         assertEquals(setOf(0), done.done)
-        assertEquals(setOf(0), done.framed)
+        assertEquals(setOf(0), done.active)
+        assertTrue(1 !in done.partial)
         val next = outlineMarks(nodes, passed = setOf(0, 1), currentIndex = 2)
         assertEquals(setOf(0), next.done)
-        // 第 2 章是 nodes[3]：刚翻到 2.1，正在读就框出来
-        assertEquals(setOf(3), next.framed)
+        // 第 2 章是 nodes[3]：刚翻到 2.1，正在读
+        assertEquals(setOf(3), next.active)
     }
 }

@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.voyarina.caliedu.UiState
 import com.voyarina.caliedu.core.Category
@@ -188,7 +189,17 @@ fun StepDirectorySheet(
                             node = node,
                             current = !node.group && node.step == currentIndex,
                             passed = if (node.group) index in marks.done else node.step in state.passed,
-                            framed = if (node.group) index in marks.framed else node.step == currentIndex,
+                            // 正在读（含当前节）1.5dp 并强调；读过没读完的章只描 0.5dp 极淡细框，不改字色底色
+                            frameWidth = when {
+                                node.group -> when {
+                                    index in marks.active -> 1.5.dp
+                                    index in marks.partial -> 0.5.dp
+                                    else -> 0.dp
+                                }
+                                node.step == currentIndex -> 1.5.dp
+                                else -> 0.dp
+                            },
+                            highlight = if (node.group) index in marks.active else node.step == currentIndex,
                             open = expanded.contains(index),
                             onClick = {
                                 if (node.group) {
@@ -221,11 +232,13 @@ private fun OutlineRow(
     node: OutlineNode,
     current: Boolean,
     passed: Boolean,
-    framed: Boolean,
+    frameWidth: Dp,
+    highlight: Boolean,
     open: Boolean,
     onClick: () -> Unit,
 ) {
     val skin = LocalSkin.current
+    val framed = frameWidth > 0.dp
     // 每深一层缩进 13dp；比整块缩进更好认，也不会把长标题挤成两行。
     val indent = (node.depth * 13).dp
     // 序号框、字号都走 skin 的刻度：全局字号调大，目录跟着一起大。
@@ -241,13 +254,17 @@ private fun OutlineRow(
                 when {
                     current -> skin.accentSoft
                     passed -> skin.accentSoft.copy(alpha = 0.45f)
-                    framed -> skin.accentSoft.copy(alpha = 0.35f)
+                    highlight -> skin.accentSoft.copy(alpha = 0.35f)
                     else -> skin.bg
                 },
                 shape,
             )
             .let { base ->
-                if (framed) base.border(1.5.dp, skin.accent, shape) else base
+                if (!framed) base else {
+                    // 细框再淡一档：0.5dp 已是最细一档，颜色压低到仍能看见的程度
+                    val tone = if (frameWidth >= 1.dp) skin.accent else skin.accent.copy(alpha = 0.5f)
+                    base.border(frameWidth, tone, shape)
+                }
             }
             .clip(shape)
             .clickable(onClick = onClick)
@@ -259,7 +276,7 @@ private fun OutlineRow(
             Icon(
                 Icons.Rounded.ChevronRight,
                 contentDescription = if (open) "收起" else "展开",
-                tint = if (passed || framed) skin.accent else skin.sub,
+                tint = if (passed || highlight) skin.accent else skin.sub,
                 modifier = Modifier
                     .size(skin.ui(14f))
                     .rotate(angle),
@@ -271,7 +288,7 @@ private fun OutlineRow(
                 fontWeight = FontWeight.Medium,
                 color = when {
                     current -> skin.accentDeep
-                    passed || framed -> skin.accent
+                    passed || highlight -> skin.accent
                     else -> skin.text
                 },
                 maxLines = 2,
@@ -352,16 +369,22 @@ private fun visibleOf(nodes: List<OutlineNode>, expanded: Set<Int>): List<Int> {
     return out
 }
 
-/** 目录里每一章的状态：读完的（变色）、圈方框的（正在读的 / 读了一半的）。 */
-internal data class OutlineMarks(val done: Set<Int>, val framed: Set<Int>)
+/** 目录里每一章的状态：读完的（变色）、正在读的、读过但没读完的。 */
+internal data class OutlineMarks(
+    val done: Set<Int>,
+    val active: Set<Int>,
+    val partial: Set<Int>,
+)
 
 /**
  * 一章算「读了一半」：底下有节读过（step in passed），也有节没读过。
  * 算「正在读」：当前这一节落在它的子树里——哪怕这章早就读完了，重读时照样圈出来。
+ * 正在读用 1.5dp 的框，读了一半用 1dp，两者容易分辨。
  */
 internal fun outlineMarks(nodes: List<OutlineNode>, passed: Set<Int>, currentIndex: Int): OutlineMarks {
     val done = mutableSetOf<Int>()
-    val framed = mutableSetOf<Int>()
+    val active = mutableSetOf<Int>()
+    val partial = mutableSetOf<Int>()
     nodes.forEachIndexed { index, node ->
         if (!node.group) return@forEachIndexed
         var j = index + 1
@@ -378,9 +401,10 @@ internal fun outlineMarks(nodes: List<OutlineNode>, passed: Set<Int>, currentInd
             j++
         }
         if (total > 0 && read == total) done += index
-        if (hasCurrent || (read > 0 && read < total)) framed += index
+        if (hasCurrent) active += index
+        if (total > 0 && read > 0 && read < total) partial += index
     }
-    return OutlineMarks(done, framed)
+    return OutlineMarks(done, active, partial)
 }
 
 /**

@@ -849,28 +849,136 @@ private val PLAIN_LANGS = setOf("text", "txt", "plain", "plaintext")
  */
 @Composable
 private fun CodeLines(code: String, lang: String, skin: Skin) {
-    val styled = remember(code, lang, skin) { CodeHi.highlight(code, lang, skin) }
+    // 作者为了在宽屏上对齐参数，常把续行缩进写成十几二十格；手机上这点缩进会吃掉大半行宽。
+    // 显示前先把缩进统一成 4 空格一级，并把过深的悬挂对齐收回到一级。
+    val tidy = remember(code, lang) {
+        if (lang.trim().lowercase() in PLAIN_LANGS) code else normalizeIndent(code)
+    }
+    val styled = remember(tidy, lang, skin) { CodeHi.highlight(tidy, lang, skin) }
     val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val fontScale = density.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val widthPx = constraints.maxWidth
-        val wrapped = remember(styled, widthPx, skin) {
-            val probe = TextStyle(fontFamily = skin.mono, fontSize = skin.fs(12.5f))
-            val cellW = measurer.measure("MMMMMMMMMM", probe, softWrap = false).size.width / 10f
-            val cols = if (cellW > 0f) (widthPx / cellW).toInt() else 40
-            wrapAnnotated(styled, cols)
+        val layout = remember(styled, widthPx, skin, fontScale) {
+            // 量宽和画字必须同一套样式：MaterialTheme 的正文默认挂着 0.5sp 字距，
+            // 原来量「M」宽时没算它，字实际比量出来的宽，折行后右缘就顶出代码框了。
+            val style = TextStyle(
+                fontFamily = skin.mono,
+                fontSize = skin.fs(12.5f),
+                lineHeight = skin.fs(20f),
+                letterSpacing = 0.sp,
+            )
+            // 关键字是粗体，字宽偶尔比常规体宽一点；两种都量，取大的，再留一列余量。
+            val regular = measurer.measure("MMMMMMMMMM", style, softWrap = false).size.width
+            val bold = measurer.measure("MMMMMMMMMM", style.copy(fontWeight = FontWeight.Bold), softWrap = false).size.width
+            val cellW = maxOf(regular, bold) / 10f
+            val cols = if (cellW > 0f) (widthPx / cellW).toInt() - 1 else 40
+            val lines = layoutCodeLines(styled, cols.coerceAtLeast(8)).map { line ->
+                CodeRow(
+                    layout = measurer.measure(line.text, style, softWrap = false),
+                    group = line.group,
+                    baseIndentCells = line.baseIndentCells,
+                )
+            }
+            // cellW 也要带出来：竖线跟着原行的缩进列走，得按格宽算 x
+            lines to cellW
         }
-        Text(
-            text = wrapped,
-            fontFamily = skin.mono,
-            fontSize = skin.fs(12.5f),
-            lineHeight = skin.fs(20f),
-            softWrap = false,
-        )
+        val rows = layout.first
+        val cellW = layout.second
+        val lineH = with(density) { skin.fs(20f).toPx() }
+        val heightDp = with(density) { (rows.size.coerceAtLeast(1) * lineH).toDp() }
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(heightDp)
+        ) {
+            val guide = skin.sub.copy(alpha = 0.30f)
+            // 一条原行和它折出的续行算一组：竖线把整组括起来，位置跟着原行的缩进走
+            var i = 0
+            while (i < rows.size) {
+                var j = i
+                while (j + 1 < rows.size && rows[j + 1].group == rows[i].group) j++
+                if (j > i) {
+                    val baseCells = rows[i].baseIndentCells
+                    // 放在原行代码内容的左侧（跟着缩进），和代码留一点空，不贴着字
+                    val x = (baseCells * cellW - 8.dp.toPx()).coerceAtLeast(3.dp.toPx())
+                    drawLine(
+                        color = guide,
+                        start = Offset(x, i * lineH + 2.dp.toPx()),
+                        end = Offset(x, (j + 1) * lineH - 2.dp.toPx()),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                }
+                i = j + 1
+            }
+            rows.forEachIndexed { index, row ->
+                val top = index * lineH
+                drawText(row.layout, topLeft = Offset(0f, top + (lineH - row.layout.size.height) / 2f))
+            }
+        }
     }
 }
 
-/** 折行后的一行在原文里的范围（end 不含）。 */
-internal data class CodeSlice(val start: Int, val end: Int)
+private class CodeRow(
+    val layout: TextLayoutResult,
+    val group: Int,
+    val baseIndentCells: Int,
+)
+
+/**
+ * 收拢缩进，统一成 4 空格一级。
+ *
+ * 原文里既有 4 空格一级，也有 2 空格一级；还有为了让 `headers=` 对齐到上一行
+ * `requests.get(` 的括号里垫的一二十个空格。手机上这些深缩进会吃掉大半行宽。
+ * 这里按原有缩进宽度换算层级（按块里最常见的 2/4 格步长），每层输出 4 格，
+ * 并限制一行最多比上一档多缩一级：正常的 `def` → `if` → `return` 层级保留，
+ * 过深的悬挂对齐收回成「上一档 + 1 级」。
+ */
+internal fun normalizeIndent(code: String): String {
+    val unitText = indentUnit(code)
+    val srcUnit = (if (unitText == "\t") 4 else unitText.length).coerceAtLeast(2)
+    val lines = code.split('\n')
+    val rawWidths = lines.map { line ->
+        val leadEnd = line.indexOfFirst { it != ' ' && it != '\t' }
+        if (leadEnd <= 0) 0 else {
+            var w = 0
+            for (ch in line.substring(0, leadEnd)) w += if (ch == '\t') 4 else 1
+            w
+        }
+    }
+    val levelOf = mutableMapOf<Int, Int>()
+    var lastLevel = 0
+    rawWidths.filter { it > 0 }.distinct().sorted().forEachIndexed { index, w ->
+        val approx = maxOf(1, (w + srcUnit / 2) / srcUnit)
+        // 每个更深的缩进宽度都算新的一层，最多只比上一档多一级——过深的悬挂对齐就被收回一级
+        val level = if (index == 0) approx else lastLevel + 1
+        levelOf[w] = level
+        lastLevel = level
+    }
+    val out = mutableListOf<String>()
+    lines.forEachIndexed { index, line ->
+        val leadEnd = line.indexOfFirst { it != ' ' && it != '\t' }
+        if (leadEnd < 0) {
+            out += line
+        } else {
+            val level = if (leadEnd == 0) 0 else levelOf[rawWidths[index]] ?: 0
+            out += " ".repeat(level * 4) + line.substring(leadEnd)
+        }
+    }
+    return out.joinToString("\n")
+}
+
+/**
+ * 折行后的一行在原文里的范围（end 不含）。
+ * [indent] 是自动折出的续行前面补的缩进（与上一行对齐）；[continuation] 标明它是折出来的续行。
+ */
+internal data class CodeSlice(
+    val start: Int,
+    val end: Int,
+    val indent: String = "",
+    val continuation: Boolean = false,
+)
 
 /** 把代码按「格」折行（宽字符占两格，只在空白处断），返回每一行对应的原文区间。 */
 internal fun wrapCodeRanges(code: String, maxCols: Int): List<CodeSlice> {
@@ -887,30 +995,96 @@ internal fun wrapCodeRanges(code: String, maxCols: Int): List<CodeSlice> {
     return out
 }
 
+/**
+ * 屏幕上一行代码：带高亮样式、自动补的缩进格数、是不是折出来的续行，
+ * [group] 是它来自原代码的第几行（同一原行折出的续行共用），
+ * [baseIndentCells] 是那一原行自己原本的缩进格数。
+ */
+internal data class CodeLine(
+    val text: AnnotatedString,
+    val indentCells: Int,
+    val continuation: Boolean,
+    val group: Int = 0,
+    val baseIndentCells: Int = 0,
+)
+
+/** 把带高亮的原文切成显示行，续行已补好对齐缩进。 */
+internal fun layoutCodeLines(src: AnnotatedString, maxCols: Int): List<CodeLine> {
+    val slices = wrapCodeRanges(src.text, maxCols)
+    var group = -1
+    var baseCells = 0
+    return slices.map { slice ->
+        if (!slice.continuation) {
+            group++
+            baseCells = leadingCells(src.text, slice.start, slice.end)
+        }
+        val b = AnnotatedString.Builder()
+        if (slice.indent.isNotEmpty()) b.append(slice.indent)
+        if (slice.end > slice.start) b.append(src.subSequence(slice.start, slice.end))
+        CodeLine(
+            text = b.toAnnotatedString(),
+            indentCells = cellWidth(slice.indent, 0, slice.indent.length),
+            continuation = slice.continuation,
+            group = group,
+            baseIndentCells = baseCells,
+        )
+    }
+}
+
+/** 一行开头原有缩进占几格（tab 按 4 格）。 */
+private fun leadingCells(code: String, from: Int, to: Int): Int {
+    var i = from
+    while (i < to && (code[i] == ' ' || code[i] == '\t')) i++
+    return cellWidth(code, from, i)
+}
+
 /** 折行后的纯文本（测试用）。 */
 internal fun wrapCode(code: String, maxCols: Int): String =
-    wrapCodeRanges(code, maxCols).joinToString("\n") { code.substring(it.start, it.end) }
+    wrapCodeRanges(code, maxCols).joinToString("\n") { it.indent + code.substring(it.start, it.end) }
 
-/** 保留高亮样式的折行：在原文上找断点，再把切片拼回来。 */
+/** 保留高亮样式的折行：每行是「自动补的缩进 + 原文切片」，拼回一整段。 */
 internal fun wrapAnnotated(src: AnnotatedString, maxCols: Int): AnnotatedString {
-    val slices = wrapCodeRanges(src.text, maxCols)
-    val lines = src.text.count { it == '\n' } + 1
-    if (slices.size <= lines) return src
+    val lines = layoutCodeLines(src, maxCols)
     val b = AnnotatedString.Builder()
-    slices.forEachIndexed { index, slice ->
+    lines.forEachIndexed { index, line ->
         if (index > 0) b.append('\n')
-        if (slice.end > slice.start) b.append(src.subSequence(slice.start, slice.end))
+        b.append(line.text)
     }
     return b.toAnnotatedString()
 }
 
-/** 从 [from, to) 里找第一个前面隔着空白的行尾注释（块注释开头或双斜杠）。 */
+/** 续行缩进一格用多少空格：有 tab 用 tab，两格缩进用两格，其余按四格。 */
+private fun indentUnit(code: String): String {
+    var tabs = 0
+    var step = 0
+    code.lineSequence().forEach { line ->
+        var i = 0
+        while (i < line.length && (line[i] == ' ' || line[i] == '\t')) i++
+        if (i == 0) return@forEach
+        if (line.substring(0, i).contains('\t')) tabs++
+        val spaces = line.take(i).count { it == ' ' }
+        if (spaces > 0) step = if (step == 0) spaces else gcd(step, spaces)
+    }
+    return when {
+        tabs > 0 -> "\t"
+        step == 2 -> "  "
+        else -> "    "
+    }
+}
+
+private tailrec fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
+
+/** 从 [from, to) 里找第一个前面隔着空白的行尾注释（块注释、双斜杠或井号）。 */
 private fun commentStart(code: String, from: Int, to: Int): Int? {
     var i = from + 1
-    while (i < to - 1) {
-        if (code[i] == '/' && (code[i + 1] == '*' || code[i + 1] == '/') &&
-            (code[i - 1] == ' ' || code[i - 1] == '\t')
-        ) return i
+    while (i < to) {
+        val c = code[i]
+        val spaced = code[i - 1] == ' ' || code[i - 1] == '\t'
+        if (spaced) {
+            if (c == '/' && i + 1 < to && (code[i + 1] == '*' || code[i + 1] == '/')) return i
+            // Python / Shell 的行尾注释：`x = 1   # 说明`
+            if (c == '#') return i
+        }
         i++
     }
     return null
@@ -933,13 +1107,27 @@ private fun cellWidth(code: String, from: Int, to: Int): Int {
     return w
 }
 
-private fun wrapLine(code: String, start: Int, end: Int, cols: Int, out: MutableList<CodeSlice>) {
+private fun wrapLine(
+    code: String,
+    start: Int,
+    end: Int,
+    cols: Int,
+    out: MutableList<CodeSlice>,
+) {
     if (start == end) {
         out += CodeSlice(start, start)
         return
     }
+    // 这一行自己的缩进；折出来的续行只跟它对齐，不再额外多缩（VS Code 的 wrappingIndent=same）
+    var lead = start
+    while (lead < end && (code[lead] == ' ' || code[lead] == '\t')) lead++
+    val baseIndent = code.substring(start, lead)
     var pos = start
     while (pos < end) {
+        val continuation = pos != start
+        val indent = if (continuation) baseIndent else ""
+        val indentW = cellWidth(indent, 0, indent.length)
+        val avail = (cols - indentW).coerceAtLeast(8)
         // 行尾跟的注释（中间隔了空白）：代码本身放得下、连注释放不下时，
         // 断在注释前，整段注释挪到下一行——而不是把 `sum += 1;` 拆成两截。
         val commentAt = commentStart(code, pos, end)
@@ -947,10 +1135,10 @@ private fun wrapLine(code: String, start: Int, end: Int, cols: Int, out: Mutable
             var head = commentAt
             while (head > pos && (code[head - 1] == ' ' || code[head - 1] == '\t')) head--
             val headWidth = cellWidth(code, pos, head)
-            if (head > pos && headWidth <= cols &&
-                headWidth + cellWidth(code, commentAt, end) > cols
+            if (head > pos && headWidth <= avail &&
+                headWidth + cellWidth(code, commentAt, end) > avail
             ) {
-                out += CodeSlice(pos, head)
+                out += CodeSlice(pos, head, indent, continuation)
                 pos = commentAt
                 continue
             }
@@ -965,12 +1153,12 @@ private fun wrapLine(code: String, start: Int, end: Int, cols: Int, out: Mutable
                 isWide(cp) -> 2
                 else -> 1
             }
-            if (width + w > cols) break
+            if (width + w > avail) break
             width += w
             i += n
         }
         if (i >= end) {
-            out += CodeSlice(pos, end)
+            out += CodeSlice(pos, end, indent, continuation)
             return
         }
         // 正好断在空白上就地断；否则往前找最近的空白，把整个记号挪到下一行
@@ -984,7 +1172,7 @@ private fun wrapLine(code: String, start: Int, end: Int, cols: Int, out: Mutable
         }
         var trimmed = cut
         while (trimmed > pos && (code[trimmed - 1] == ' ' || code[trimmed - 1] == '\t')) trimmed--
-        if (trimmed > pos) out += CodeSlice(pos, trimmed)
+        if (trimmed > pos) out += CodeSlice(pos, trimmed, indent, continuation)
         // 跳过断点处的空白；全是空白的行到这儿就结束了
         var next = cut
         while (next < end && (code[next] == ' ' || code[next] == '\t')) next++

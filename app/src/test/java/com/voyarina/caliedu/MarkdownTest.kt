@@ -5,6 +5,7 @@ import com.voyarina.caliedu.ui.MdNode
 import com.voyarina.caliedu.ui.UiStyle
 import com.voyarina.caliedu.ui.inlineMarkdown
 import com.voyarina.caliedu.ui.isArtBlock
+import com.voyarina.caliedu.ui.normalizeIndent
 import com.voyarina.caliedu.ui.parseArt
 import com.voyarina.caliedu.ui.wrapCode
 import com.voyarina.caliedu.ui.parseMarkdown
@@ -120,20 +121,85 @@ class MarkdownTest {
 
     @Test
     fun codeWrapKeepsTokensAndMovesAlignedCommentDown() {
-        // 截图里那两行：长串空格后的注释整段挪到下一行，`sum += 1;` 不再被拆成 `sum +=` / `1;`
+        // 长串空格后的注释整段挪到下一行，`sum += 1;` 不拆；续行与上一行缩进对齐（8 空格）
         val sum = "        sum += 1;                     /* \u95f0\u5e74\u4e14\u5df2\u8fc7 2 \u6708\uff0c\u8865\u4e00\u5929 */"
         assertEquals(
-            "        sum += 1;\n/* \u95f0\u5e74\u4e14\u5df2\u8fc7 2 \u6708\uff0c\u8865\u4e00\u5929 */",
-            wrapCode(sum, 33),
+            "        sum += 1;\n        /* \u95f0\u5e74\u4e14\u5df2\u8fc7 2 \u6708\uff0c\u8865\u4e00\u5929 */",
+            wrapCode(sum, 40),
         )
-        // `m++)`、`+=` 这类记号绝不拆开
+        // `m++)`、`+=` 这类记号绝不拆开；注释前的空白是断点
         val loop = wrapCode(
             "    for (int m = 1; m < month; m++)   /* \u628a\u524d month-1 \u4e2a\u6708\u7684\u5929\u6570\u52a0\u8d77\u6765 */",
-            33,
+            40,
         )
         assertTrue("不能出现 m+ / ++) 这种断法：$loop", loop.lines().none { it.endsWith("m+") || it.startsWith("+)") })
         assertTrue("m++ 要留在一起：$loop", loop.contains("m++)"))
+        assertTrue("续行缩进和上一行对齐：$loop", loop.lines().drop(1).all { it.startsWith("    ") })
         // 放得下的行一字不动
-        assertEquals("int a = 1;", wrapCode("int a = 1;", 33))
+        assertEquals("int a = 1;", wrapCode("int a = 1;", 40))
+    }
+
+    @Test
+    fun wrappedContinuationIndentsWithLineAndAtMostOneParenLevel() {
+        // 没有括号：续行与上一行同缩进
+        val plain = wrapCode("        url = very_long_function_name_here(alpha) + beta", 30)
+        assertTrue(plain.lines().drop(1).all { it.startsWith("        ") && !it.startsWith("            ") })
+        // 括号里没闭合也不再多缩：续行只与上一行对齐（wrappingIndent = same）
+        val call = wrapCode(
+            "        resp = requests.get(url, timeout=10, headers={\"User-Agent\": UA})",
+            36,
+        )
+        val cont = call.lines().drop(1)
+        assertTrue(cont.isNotEmpty())
+        assertTrue("续行只与上一行对齐：$call", cont.all { it.startsWith("        ") && !it.startsWith("            ") })
+        // Python 井号注释也整体挪到下一行，不把 `[0]` 单独甩下去
+        val py = wrapCode("    query = query.split()[0]   # \u53ea\u7559\u7b2c\u4e00\u4e2a\u8bcd\uff0c\u89c1\u4e8b\u5b9e\u2460", 40)
+        assertEquals(
+            "    query = query.split()[0]\n    # \u53ea\u7559\u7b2c\u4e00\u4e2a\u8bcd\uff0c\u89c1\u4e8b\u5b9e\u2460",
+            py,
+        )
+    }
+
+    @Test
+    fun overDeepHangingIndentIsPulledBackToOneLevel() {
+        // md 原文里 `headers=` 为了对齐括号垫了 28 个空格；显示时收回到上一行 +1 级（12 格）
+        val raw = "        resp = requests.get(url, timeout=10,\n" +
+            "                            headers={\"User-Agent\": UA})"
+        val tidy = normalizeIndent(raw)
+        assertEquals(
+            "        resp = requests.get(url, timeout=10,\n" +
+                "            headers={\"User-Agent\": UA})",
+            tidy,
+        )
+        // 正常的逐级缩进原样保留
+        val normal = "def f(x):\n    if x:\n        return 1\n    return 0"
+        assertEquals(normal, normalizeIndent(normal))
+        // 连续两行同样是深对齐，一起收回同一级
+        val two = "        foo(a,\n" +
+            "                            b,\n" +
+            "                            c)"
+        assertEquals("        foo(a,\n            b,\n            c)", normalizeIndent(two))
+        // 2 空格一级的块也统一换算成 4 空格一级
+        val twoSpace = "def f(x):\n  if x:\n    return 1\n  return 0"
+        assertEquals("def f(x):\n    if x:\n        return 1\n    return 0", normalizeIndent(twoSpace))
+        // 含 tab 的块同样按 4 格换算
+        assertEquals("def f():\n    return 1", normalizeIndent("def f():\n\treturn 1"))
+    }
+
+    @Test
+    fun wrappedLinesAreMarkedAsContinuationWithIndentCells() {
+        val src = androidx.compose.ui.text.AnnotatedString(
+            "    value = some_function(alpha, beta, gamma)   # 注释"
+        )
+        val lines = com.voyarina.caliedu.ui.layoutCodeLines(src, 30)
+        assertTrue("这么长应当拆成多行", lines.size >= 3)
+        assertFalse("首行不是续行", lines.first().continuation)
+        assertTrue("后面的都是续行", lines.drop(1).all { it.continuation })
+        assertEquals("续行补的缩进是原行的 4 格", 4, lines[1].indentCells)
+        // 续行开头正好是 4 个空格
+        assertTrue(lines[1].text.text.startsWith("    "))
+        // 原行和它的续行同组（竖线按组括起来），组里记着原行的缩进 4 格
+        assertTrue("整段来自同一个原行", lines.all { it.group == lines.first().group })
+        assertTrue("整组都记着原行的缩进格数", lines.all { it.baseIndentCells == 4 })
     }
 }
