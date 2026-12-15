@@ -202,4 +202,50 @@ class MarkdownTest {
         assertTrue("整段来自同一个原行", lines.all { it.group == lines.first().group })
         assertTrue("整组都记着原行的缩进格数", lines.all { it.baseIndentCells == 4 })
     }
+
+    @Test
+    fun indentOnlyGrowsOneLevelPerLine() {
+        // 上一行 4 格、下一行原写 10 格（对齐括号）；即便块里后面还有 8 格的嵌套块，
+        // 这一行也只能比上一行多一级（8 格），不能跳到 12 格
+        val raw = "    print(\"输入张量:\", tuple(x.shape), \" 范围:\", round(x.min().item(), 3),\n" +
+            "          \"~\", round(x.max().item(), 3))\n" +
+            "    with torch.no_grad():\n" +
+            "        logits = net(x)[0]\n" +
+            "        prob = F.softmax(logits, dim=0)"
+        val tidy = normalizeIndent(raw)
+        assertEquals(
+            "    print(\"输入张量:\", tuple(x.shape), \" 范围:\", round(x.min().item(), 3),\n" +
+                "        \"~\", round(x.max().item(), 3))\n" +
+                "    with torch.no_grad():\n" +
+                "        logits = net(x)[0]\n" +
+                "        prob = F.softmax(logits, dim=0)",
+            tidy,
+        )
+    }
+
+    @Test
+    fun indentedContinuationAfterCommaLinksToPreviousLine() {
+        val code = "    print(\"输入张量:\", tuple(x.shape), \" 范围:\", round(x.min().item(), 3),\n" +
+            "        \"~\", round(x.max().item(), 3))\n" +
+            "    net.eval()"
+        val lines = com.voyarina.caliedu.ui.layoutCodeLines(androidx.compose.ui.text.AnnotatedString(code), 30)
+        assertTrue("第一行应当折行", lines.count { it.group == 0 } > 1)
+        assertTrue("逗号续行应当折行", lines.count { it.group == 1 } > 1)
+        val second = lines.first { it.group == 1 }
+        assertEquals("续行缩进 8 格", 8, second.baseIndentCells)
+        assertEquals("上一行以逗号结尾，横线连回 4 格处", 4, second.linkTo)
+        // 下一行不以逗号结尾，不连
+        val third = lines.first { it.group == 2 }
+        assertEquals(-1, third.linkTo)
+    }
+
+    @Test
+    fun commentMarkerStaysWithCommentWhenWrapped() {
+        // 源码注释前的长对齐空白把行宽撑满时，`#` 不能留在上一行末尾、正文被切到下一行
+        val wrapped = wrapCode("        prob = F.softmax(logits, dim=0)             # 转成概率", 36)
+        val rows = wrapped.lines()
+        assertTrue("没有哪一行以孤零零的 # 结尾：$wrapped", rows.none { it.trimEnd().endsWith("#") })
+        assertTrue("`#` 应当和注释正文一起在下一行：$wrapped", rows.any { it.trim() == "# 转成概率" })
+        assertTrue("代码 sum 要完整：$wrapped", rows.any { it.trim() == "prob = F.softmax(logits," })
+    }
 }

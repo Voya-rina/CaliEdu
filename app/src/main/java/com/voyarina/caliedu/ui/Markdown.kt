@@ -879,6 +879,7 @@ private fun CodeLines(code: String, lang: String, skin: Skin) {
                     layout = measurer.measure(line.text, style, softWrap = false),
                     group = line.group,
                     baseIndentCells = line.baseIndentCells,
+                    linkTo = line.linkTo,
                 )
             }
             // cellW 也要带出来：竖线跟着原行的缩进列走，得按格宽算 x
@@ -905,12 +906,24 @@ private fun CodeLines(code: String, lang: String, skin: Skin) {
                     // 顶格代码也走同一个偏移：必须允许落到内容左缘外（代码块自己的 13dp 内边距里），
                     // 否则会被钳回内容区、压在第一个字上。
                     val x = baseCells * cellW - 6.dp.toPx()
+                    val top = i * lineH + 2.dp.toPx()
                     drawLine(
                         color = guide,
-                        start = Offset(x, i * lineH + 2.dp.toPx()),
+                        start = Offset(x, top),
                         end = Offset(x, (j + 1) * lineH - 2.dp.toPx()),
                         strokeWidth = 1.dp.toPx(),
                     )
+                    // 与上一行相连的缩进（上一行以逗号结尾、本行深一级）：顶部横线连回上一行那条竖线
+                    val link = rows[i].linkTo
+                    if (link >= 0 && link < baseCells) {
+                        val prevX = link * cellW - 6.dp.toPx()
+                        drawLine(
+                            color = guide,
+                            start = Offset(prevX, top),
+                            end = Offset(x, top),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
                 }
                 i = j + 1
             }
@@ -926,6 +939,7 @@ private class CodeRow(
     val layout: TextLayoutResult,
     val group: Int,
     val baseIndentCells: Int,
+    val linkTo: Int,
 )
 
 /**
@@ -941,32 +955,30 @@ internal fun normalizeIndent(code: String): String {
     val unitText = indentUnit(code)
     val srcUnit = (if (unitText == "\t") 4 else unitText.length).coerceAtLeast(2)
     val lines = code.split('\n')
-    val rawWidths = lines.map { line ->
-        val leadEnd = line.indexOfFirst { it != ' ' && it != '\t' }
-        if (leadEnd <= 0) 0 else {
-            var w = 0
-            for (ch in line.substring(0, leadEnd)) w += if (ch == '\t') 4 else 1
-            w
-        }
-    }
-    val levelOf = mutableMapOf<Int, Int>()
-    var lastLevel = 0
-    rawWidths.filter { it > 0 }.distinct().sorted().forEachIndexed { index, w ->
-        val approx = maxOf(1, (w + srcUnit / 2) / srcUnit)
-        // 每个更深的缩进宽度都算新的一层，最多只比上一档多一级——过深的悬挂对齐就被收回一级
-        val level = if (index == 0) approx else lastLevel + 1
-        levelOf[w] = level
-        lastLevel = level
-    }
+    val levelOf = mutableMapOf(0 to 0)
+    var prevLevel = 0
+    var hasPrev = false
     val out = mutableListOf<String>()
-    lines.forEachIndexed { index, line ->
+    lines.forEach { line ->
         val leadEnd = line.indexOfFirst { it != ' ' && it != '\t' }
         if (leadEnd < 0) {
             out += line
-        } else {
-            val level = if (leadEnd == 0) 0 else levelOf[rawWidths[index]] ?: 0
-            out += " ".repeat(level * 4) + line.substring(leadEnd)
+            return@forEach
         }
+        var raw = 0
+        for (ch in line.substring(0, leadEnd)) raw += if (ch == '\t') 4 else 1
+        val level = levelOf[raw] ?: run {
+            // 先按原块步长换算到 4 空格一级，再限制「比上一行最多多缩一级」：
+            // 上一行 4 格、这一行原写 10 格（为了对齐括号），换算后也只落在 8 格，
+            // 不会因为块里别处有 8 格的行就被挤成 12 格。
+            val natural = if (raw == 0) 0 else maxOf(1, (raw + srcUnit / 2) / srcUnit)
+            val capped = if (hasPrev && raw > 0) minOf(natural, prevLevel + 1) else natural
+            levelOf[raw] = capped
+            capped
+        }
+        prevLevel = level
+        hasPrev = true
+        out += " ".repeat(level * 4) + line.substring(leadEnd)
     }
     return out.joinToString("\n")
 }
@@ -1008,17 +1020,25 @@ internal data class CodeLine(
     val continuation: Boolean,
     val group: Int = 0,
     val baseIndentCells: Int = 0,
+    /** 上一行以逗号结尾、本行缩进正好深一级时，记上一行的缩进格数（横线连回那里）；否则 -1。 */
+    val linkTo: Int = -1,
 )
 
 /** 把带高亮的原文切成显示行，续行已补好对齐缩进。 */
 internal fun layoutCodeLines(src: AnnotatedString, maxCols: Int): List<CodeLine> {
     val slices = wrapCodeRanges(src.text, maxCols)
+    val source = src.text.split('\n')
+    val leads = source.map { leadingCells(it, 0, it.length) }
+    val endsComma = source.map { it.trimEnd().endsWith(',') }
     var group = -1
     var baseCells = 0
+    var linkTo = -1
     return slices.map { slice ->
         if (!slice.continuation) {
             group++
-            baseCells = leadingCells(src.text, slice.start, slice.end)
+            baseCells = leads.getOrElse(group) { leadingCells(src.text, slice.start, slice.end) }
+            val prevBase = leads.getOrElse(group - 1) { 0 }
+            linkTo = if (group > 0 && endsComma[group - 1] && baseCells > prevBase) prevBase else -1
         }
         val b = AnnotatedString.Builder()
         if (slice.indent.isNotEmpty()) b.append(slice.indent)
@@ -1029,6 +1049,7 @@ internal fun layoutCodeLines(src: AnnotatedString, maxCols: Int): List<CodeLine>
             continuation = slice.continuation,
             group = group,
             baseIndentCells = baseCells,
+            linkTo = linkTo,
         )
     }
 }
@@ -1055,21 +1076,31 @@ internal fun wrapAnnotated(src: AnnotatedString, maxCols: Int): AnnotatedString 
     return b.toAnnotatedString()
 }
 
-/** 续行缩进一格用多少空格：有 tab 用 tab，两格缩进用两格，其余按四格。 */
+/**
+ * 这个代码块原本用几格一级：有 tab 用 tab；两格风格（约三分之一以上的缩进行落在 2 mod 4）用两格；其余按四格。
+ *
+ * 不能只看所有缩进的最大公约数：4 空格代码里常有一两行为了对齐括号写成 6/10/14 格，
+ * 和 4/8 混在一起 gcd 就成了 2，整块会被误判成两格风格、缩进翻倍。
+ */
 private fun indentUnit(code: String): String {
     var tabs = 0
-    var step = 0
+    var odd = 0
+    var indented = 0
     code.lineSequence().forEach { line ->
         var i = 0
         while (i < line.length && (line[i] == ' ' || line[i] == '\t')) i++
         if (i == 0) return@forEach
-        if (line.substring(0, i).contains('\t')) tabs++
-        val spaces = line.take(i).count { it == ' ' }
-        if (spaces > 0) step = if (step == 0) spaces else gcd(step, spaces)
+        val lead = line.substring(0, i)
+        if (lead.contains('\t')) {
+            tabs++
+            return@forEach
+        }
+        indented++
+        if (lead.length % 4 == 2) odd++
     }
     return when {
         tabs > 0 -> "\t"
-        step == 2 -> "  "
+        odd > 0 && odd * 3 >= indented -> "  "
         else -> "    "
     }
 }
@@ -1138,8 +1169,10 @@ private fun wrapLine(
             while (head > pos && (code[head - 1] == ' ' || code[head - 1] == '\t')) head--
             val headWidth = cellWidth(code, pos, head)
             if (head > pos && headWidth <= avail &&
-                headWidth + cellWidth(code, commentAt, end) > avail
+                (cellWidth(code, pos, end) > avail || headWidth + cellWidth(code, commentAt, end) > avail)
             ) {
+                // 注释整体挪到下一行，连 `#` / `//` 一起：不能让 `#` 留在上一行末尾、
+                // 正文被切到下一行（长对齐空白把行宽撑满时就会出现这种切法）。
                 out += CodeSlice(pos, head, indent, continuation)
                 pos = commentAt
                 continue
