@@ -1028,18 +1028,20 @@ internal data class CodeLine(
 internal fun layoutCodeLines(src: AnnotatedString, maxCols: Int): List<CodeLine> {
     val slices = wrapCodeRanges(src.text, maxCols)
     val source = src.text.split('\n')
+    val starts = IntArray(source.size)
+    var at = 0
+    source.forEachIndexed { i, line ->
+        starts[i] = at
+        at += line.length + 1
+    }
     val leads = source.map { leadingCells(it, 0, it.length) }
     val endsComma = source.map { it.trimEnd().endsWith(',') }
-    var group = -1
-    var baseCells = 0
-    var linkTo = -1
     return slices.map { slice ->
-        if (!slice.continuation) {
-            group++
-            baseCells = leads.getOrElse(group) { leadingCells(src.text, slice.start, slice.end) }
-            val prevBase = leads.getOrElse(group - 1) { 0 }
-            linkTo = if (group > 0 && endsComma[group - 1] && baseCells > prevBase) prevBase else -1
-        }
+        // 组号按切片起点落在第几原行算，不依赖 continuation 标记的连续性
+        val group = lineIndexAt(starts, slice.start)
+        val baseCells = leads.getOrElse(group) { 0 }
+        val prevBase = if (group > 0) leads[group - 1] else 0
+        val linkTo = if (group > 0 && endsComma[group - 1] && baseCells > prevBase) prevBase else -1
         val b = AnnotatedString.Builder()
         if (slice.indent.isNotEmpty()) b.append(slice.indent)
         if (slice.end > slice.start) b.append(src.subSequence(slice.start, slice.end))
@@ -1052,6 +1054,17 @@ internal fun layoutCodeLines(src: AnnotatedString, maxCols: Int): List<CodeLine>
             linkTo = linkTo,
         )
     }
+}
+
+/** 字符偏移落在第几原行（行首下标单调递增，二分找最后一个 ≤ offset）。 */
+private fun lineIndexAt(starts: IntArray, offset: Int): Int {
+    var lo = 0
+    var hi = starts.size - 1
+    while (lo < hi) {
+        val mid = (lo + hi + 1) / 2
+        if (starts[mid] <= offset) lo = mid else hi = mid - 1
+    }
+    return lo
 }
 
 /** 一行开头原有缩进占几格（tab 按 4 格）。 */
@@ -1196,14 +1209,19 @@ private fun wrapLine(
             out += CodeSlice(pos, end, indent, continuation)
             return
         }
+        // 首个片段：缩进空格不能当断点，至少要把第一个非空字符带上；
+        // 否则长记号（比如没有空格的 CJK 注释）会在缩进里断开，把整行误标成续行、
+        // 还会把原行缩进弄丢，后面的目录组跟着错位。
+        if (!continuation && i <= lead && lead < end) i = minOf(end, lead + 1)
         // 正好断在空白上就地断；否则往前找最近的空白，把整个记号挪到下一行
         val atSpace = code[i] == ' ' || code[i] == '\t'
+        val floor = if (continuation) pos else lead
         val cut = if (atSpace) {
             i
         } else {
             var j = i - 1
-            while (j > pos && code[j] != ' ' && code[j] != '\t') j--
-            if (j > pos && (code[j] == ' ' || code[j] == '\t')) j else i
+            while (j > floor && code[j] != ' ' && code[j] != '\t') j--
+            if (j > floor && (code[j] == ' ' || code[j] == '\t')) j else i
         }
         var trimmed = cut
         while (trimmed > pos && (code[trimmed - 1] == ' ' || code[trimmed - 1] == '\t')) trimmed--

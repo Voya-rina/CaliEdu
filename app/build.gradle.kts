@@ -24,7 +24,7 @@ val releaseStore = signingProps.getProperty("storeFile")
     ?.takeIf { it.exists() }
 
 if (releaseStore == null) {
-    logger.warn("[CaliEdu] 没有 key.properties（或 storeFile 不存在），release 包用调试签名，只能自测。")
+    logger.warn("[CaliEdu] key.properties missing (or storeFile not found): release build falls back to debug signing, self-test only.")
 }
 
 android {
@@ -35,8 +35,8 @@ android {
         applicationId = "com.voyarina.caliedu"
         minSdk = 31
         targetSdk = 36
-        versionCode = 23
-        versionName = "0.10.1"
+        versionCode = 24
+        versionName = "0.10.2"
 
         // Chaquopy 17 只提供 64 位运行时；x86_64 是留给模拟器的。
         // 注意：这里一旦写了 abiFilters，就不能再开 splits.abi（AGP 会判冲突）。

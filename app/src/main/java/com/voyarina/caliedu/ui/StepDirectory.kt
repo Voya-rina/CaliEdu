@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -40,7 +39,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,7 +51,6 @@ import androidx.compose.ui.unit.dp
 import com.voyarina.caliedu.UiState
 import com.voyarina.caliedu.core.Category
 import com.voyarina.caliedu.model.OutlineNode
-import kotlinx.coroutines.flow.first
 
 /**
  * 目录。长课听到一半想跳回去看某一节，比一路点「下一步」现实得多。
@@ -72,8 +69,8 @@ fun StepDirectorySheet(
 ) {
     val skin = LocalSkin.current
     val plan = state.plan ?: return
-    // 不跳过中间态：先露出半屏，往上拉能拉满——146 节的目录一次看不完，得能摊开。
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    // 没有半屏悬停这一档：打开就是满屏，往下拖直接关掉。
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pickCategory by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
@@ -85,17 +82,6 @@ fun StepDirectorySheet(
     // 展开状态按 nodes 的下标记：树是扁平的，下标就是稳定身份。
     var expanded by remember(plan) { mutableStateOf(ancestorsOf(nodes, currentIndex)) }
     val visible = remember(nodes, expanded) { visibleOf(nodes, expanded).toSet() }
-
-    // 打开直接一段动画拉到满屏，不在半屏停一下再拉。
-    // 盯的是 targetValue：M3 自己的 show() 一启动目标就是半屏，这里立刻改道往满屏走，
-    // 原来的动画被顶掉，看起来就是一口气升到顶；半屏锚点仍在，手动往下拖能停在半屏。
-    LaunchedEffect(sheetState) {
-        val target = snapshotFlow { sheetState.targetValue }
-            .first { it != SheetValue.Hidden }
-        if (target == SheetValue.PartiallyExpanded) {
-            runCatching { sheetState.expand() }
-        }
-    }
 
     // 章节的读完 / 在读 / 读了一半状态：读完变色，在读和没读完的用强调色方框圈出来
     val marks = remember(nodes, state.passed, currentIndex) {
@@ -125,7 +111,7 @@ fun StepDirectorySheet(
     ) {
         Column(
             Modifier
-                // 默认就是接近满屏；往下拖能收到半屏
+                // 铺满整张目录卡片；没有中间悬停档，往下拖直接收起
                 .fillMaxHeight(0.94f)
                 .padding(horizontal = 20.dp)
         ) {

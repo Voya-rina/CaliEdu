@@ -248,4 +248,24 @@ class MarkdownTest {
         assertTrue("`#` 应当和注释正文一起在下一行：$wrapped", rows.any { it.trim() == "# 转成概率" })
         assertTrue("代码 sum 要完整：$wrapped", rows.any { it.trim() == "prob = F.softmax(logits," })
     }
+
+    @Test
+    fun longUnbreakableIndentedLineKeepsIndentAndGroup() {
+        // 长中文串里没有空格：折行不能在开头缩进里断开，否则原行缩进丢掉、
+        // 整行被误标成上一行的续行，后面所有组的 baseIndentCells 都会错位（竖线跑偏）
+        val code = "    def count(x):\n" +
+            "        \"\"\"pos_frac：每个位置(列或行)上\"相邻像素差 > thr\"的占比\"\"\"\n" +
+            "        lo, hi = 0.03 * total, 0.97 * total\n" +
+            "        return groups"
+        val lines = com.voyarina.caliedu.ui.layoutCodeLines(androidx.compose.ui.text.AnnotatedString(code), 34)
+        val doc = lines.first { it.text.text.contains("pos_frac") }
+        assertFalse("原行不是续行", doc.continuation)
+        assertTrue("原行的 8 格缩进必须还在：${doc.text.text}", doc.text.text.startsWith("        "))
+        assertEquals(8, doc.baseIndentCells)
+        val lo = lines.first { it.text.text.contains("lo, hi") }
+        assertTrue("后一行要另起一组：${doc.group} vs ${lo.group}", lo.group > doc.group)
+        assertEquals("后一行缩进 8 格", 8, lo.baseIndentCells)
+        // 每行第一片都带着自己的原始缩进，不能出现只剩空白的碎片
+        assertTrue(lines.none { it.text.text.isNotEmpty() && it.text.text.isBlank() })
+    }
 }
