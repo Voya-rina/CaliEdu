@@ -31,9 +31,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -55,15 +56,17 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.voyarina.caliedu.core.LessonDoc
+import com.voyarina.caliedu.core.Track
+import com.voyarina.caliedu.data.DockItem
 import com.voyarina.caliedu.ui.CaliTheme
 import com.voyarina.caliedu.ui.ExportKind
 import com.voyarina.caliedu.ui.Exporter
-import com.voyarina.caliedu.ui.HomeScreen
 import com.voyarina.caliedu.ui.LessonScreen
 import com.voyarina.caliedu.ui.LibraryScreen
 import com.voyarina.caliedu.ui.LocalSkin
 import com.voyarina.caliedu.ui.ModelScreen
 import com.voyarina.caliedu.ui.PlayScreen
+import com.voyarina.caliedu.ui.QuizScreen
 import com.voyarina.caliedu.ui.RecordsScreen
 import com.voyarina.caliedu.ui.RelayScreen
 import com.voyarina.caliedu.ui.ReviewScreen
@@ -100,19 +103,20 @@ fun CaliEduApp(
     }
     CaliTheme(state.style, dark, state.textScale) {
         val skin = LocalSkin.current
-        val docked = state.screen == Screen.HOME || state.screen == Screen.RECORDS ||
+        val docked = state.screen == Screen.RECORDS ||
             state.screen == Screen.LIBRARY || state.screen == Screen.SETTINGS
         val relay = state.relay
 
         // 加载浮层盖着的时候，返回键先当作「取消」——否则会直接把 App 退掉，
         // 下次进来还留着上一次的「正在读题」。
+        val atRoot = state.screen == Screen.RECORDS || state.screen == Screen.LIBRARY || state.screen == Screen.SETTINGS
         BackHandler(
-            enabled = state.screen != Screen.HOME || relay != null || state.loading != null
+            enabled = !atRoot || relay != null || state.loading != null
         ) {
             when {
                 relay != null -> vm.relayCancel()
-                // 只有停在首页时才把返回当取消；课里按返回就是退出这节课。
-                state.loading != null && state.screen == Screen.HOME -> vm.cancel()
+                // 停在根页等模型时，返回先当「取消」；课里按返回就是退出这节课。
+                state.loading != null && state.screen == Screen.RECORDS -> vm.cancel()
                 else -> vm.back()
             }
         }
@@ -143,21 +147,14 @@ fun CaliEduApp(
                     label = "screen",
                 ) { screen ->
                     when (screen) {
-                        Screen.HOME -> HomeScreen(
-                            state = state,
-                            input = vm.input,
-                            onInput = vm::onInput,
-                            onStart = vm::start,
-                            onReview = vm::startReview,
-                            onFile = vm::importFile,
-                            onResume = vm::openRecord,
-                            onMistakes = { vm.goRecords(1) },
-                        )
-
                         Screen.RECORDS -> RecordsScreen(
                             // 讲义归资料页：记录是做题的地方，混着几十节只读内容会让统计和筛选失真。
                             // remember 挡住重复计算：state.records 引用一变这里就重算，下游 6 个 remember 都盯着它。
                             records = remember(state.records) { state.records.filterNot { it.isDoc } },
+                            input = vm.input,
+                            onInput = vm::onInput,
+                            onStartTrack = vm::start,
+                            onFile = vm::importFile,
                             tab = state.recordsTab,
                             filter = state.recordsFilter,
                             showStats = state.statsStrip,
@@ -172,7 +169,6 @@ fun CaliEduApp(
                             onReview = vm::startReview,
                             onSample = vm::startSample,
                             onDocSample = vm::startDocSample,
-                            onStart = { vm.go(Screen.HOME) },
                             onClear = vm::clearRecords,
                         )
 
@@ -185,6 +181,8 @@ fun CaliEduApp(
                             onReadingBar = vm::setReadingBar,
                             onStats = vm::setStatsStrip,
                             onRecentRule = vm::setRecentRule,
+                            onDockMove = vm::moveDock,
+                            onDockVisible = vm::setDockVisible,
                             onTerminal = { vm.go(Screen.TERMINAL) },
                         )
 
@@ -210,9 +208,12 @@ fun CaliEduApp(
                             library = state.library,
                             docs = remember(state.records) { state.records.filter { it.isDoc }.sortedByDescending { it.updatedAt } },
                             busy = state.libraryBusy,
+                            libraryTab = state.libraryTab,
+                            onTab = vm::setLibraryTab,
                             onImport = vm::importFolder,
                             onAddFiles = vm::addFiles,
                             onRescan = vm::rescanFolder,
+                            onRemoveFolder = vm::removeFolder,
                             onUse = { item, start, pages -> vm.useFile(item, start, pages) },
                             onDoc = vm::openAsDoc,
                             onQuiz = vm::quizFromDoc,
@@ -220,6 +221,37 @@ fun CaliEduApp(
                             onDeleteDoc = { vm.deleteRecord(it.id) },
                             onRemove = vm::removeFile,
                             onToast = vm::toast,
+                            quizLibrary = state.quizLibrary,
+                            quizBusy = state.quizBusy,
+                            quizSessions = state.quizSessions,
+                            wrongBook = state.wrongBook,
+                            onStartWrong = vm::startWrongBook,
+                            onRemoveWrong = vm::removeWrong,
+                            onClearWrong = vm::clearWrongBook,
+                            onQuizAddFolder = vm::importQuizFolder,
+                            onQuizRescan = vm::rescanQuiz,
+                            onQuizRemoveFolder = vm::removeQuizFolder,
+                            onQuizStartFile = vm::startQuizFile,
+                            onQuizStartGroup = vm::startQuizGroup,
+                            onQuizContinue = { key -> vm.quizContinue(key) },
+                            onQuizDiscard = { key -> vm.quizDiscard(key) },
+                            onStartWrongFor = { uris, title -> vm.startWrongFor(uris, title) },
+                        )
+
+                        Screen.QUIZ -> QuizScreen(
+                            session = state.quiz,
+                            onSelect = vm::quizSelect,
+                            onSubmit = vm::quizSubmit,
+                            onReveal = vm::quizReveal,
+                            onSelfGrade = vm::quizSelfGrade,
+                            onNext = vm::quizNext,
+                            onPrev = vm::quizPrev,
+                            onJump = vm::quizJump,
+                            onToggleQuickRead = vm::quizToggleQuickRead,
+                            onBack = vm::quizBack,
+                            onRestart = vm::quizRestart,
+                            onRetryWrong = vm::quizRetryWrong,
+                            onClose = vm::quizClose,
                         )
 
                         Screen.LESSON -> LessonScreen(
@@ -302,7 +334,13 @@ fun CaliEduApp(
             }
 
             if (docked) {
-                Dock(current = state.screen, onSelect = vm::go)
+                Dock(
+                    current = state.screen,
+                    libraryTab = state.libraryTab,
+                    order = state.dockOrder,
+                    hidden = state.dockHidden,
+                    onSelect = vm::openDock,
+                )
             }
         }
 
@@ -316,8 +354,8 @@ fun CaliEduApp(
 
 /** 页面层级：同级淡入淡出，跨级左右滑。 */
 private fun depthOf(screen: Screen): Int = when (screen) {
-    Screen.HOME, Screen.RECORDS, Screen.LIBRARY, Screen.SETTINGS -> 0
-    Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.REVIEW -> 1
+    Screen.RECORDS, Screen.LIBRARY, Screen.SETTINGS -> 0
+    Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.REVIEW, Screen.QUIZ -> 1
     Screen.LESSON, Screen.PLAY -> 2
 }
 
@@ -327,16 +365,32 @@ private fun copyToClipboard(context: Context, text: String) {
 }
 
 @Composable
-private fun Dock(current: Screen, onSelect: (Screen) -> Unit) {
+private fun Dock(
+    current: Screen,
+    libraryTab: Int,
+    order: List<String>,
+    hidden: Set<String>,
+    onSelect: (DockItem) -> Unit,
+) {
     val skin = LocalSkin.current
-    // 只留图标：标题栏已经写着你在哪一页，这里再来四个字是重复。
-    // label 只给读屏用，不画出来。
-    val items: List<Triple<Screen, ImageVector, String>> = listOf(
-        Triple(Screen.HOME, Icons.Rounded.Home, "首页"),
-        Triple(Screen.RECORDS, Icons.Rounded.AutoStories, "记录"),
-        Triple(Screen.LIBRARY, Icons.Rounded.FolderOpen, "资料"),
-        Triple(Screen.SETTINGS, Icons.Rounded.Settings, "设置"),
-    )
+    // 只留图标：标题栏已经写着你在哪一页，label 只给读屏用。
+    val visible = order.mapNotNull { DockItem.of(it) }.filterNot { it.key in hidden }
+        .ifEmpty { DockItem.entries }
+
+    fun iconOf(item: DockItem): ImageVector = when (item) {
+        DockItem.RECORDS -> Icons.Rounded.AutoStories
+        DockItem.READING -> Icons.AutoMirrored.Rounded.MenuBook
+        DockItem.QUIZ -> Icons.Rounded.CheckCircle
+        DockItem.SETTINGS -> Icons.Rounded.Settings
+    }
+
+    fun selected(item: DockItem): Boolean = when (item) {
+        DockItem.RECORDS -> current == Screen.RECORDS
+        DockItem.READING -> current == Screen.LIBRARY && libraryTab == 0
+        DockItem.QUIZ -> current == Screen.LIBRARY && libraryTab == 1
+        DockItem.SETTINGS -> current == Screen.SETTINGS
+    }
+
     Column {
         if (skin.style == UiStyle.PRINT) {
             Box(
@@ -352,10 +406,10 @@ private fun Dock(current: Screen, onSelect: (Screen) -> Unit) {
                 .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            items.forEach { (screen, icon, label) ->
-                val selected = screen == current
+            visible.forEach { item ->
+                val isSelected = selected(item)
                 val lift by androidx.compose.animation.core.animateFloatAsState(
-                    targetValue = if (selected) 1f else 0f,
+                    targetValue = if (isSelected) 1f else 0f,
                     animationSpec = androidx.compose.animation.core.tween(180),
                     label = "dock",
                 )
@@ -363,38 +417,38 @@ private fun Dock(current: Screen, onSelect: (Screen) -> Unit) {
                     Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .clickable { onSelect(screen) },
+                        .clickable { onSelect(item) },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (skin.style == UiStyle.MATERIAL) {
                         Box(
                             Modifier
                                 .background(
-                                    if (selected) skin.accentSoft else Color.Transparent,
+                                    if (isSelected) skin.accentSoft else Color.Transparent,
                                     CircleShape,
                                 )
                                 .padding(horizontal = 18.dp, vertical = 5.dp)
                         ) {
                             Icon(
-                                icon,
-                                contentDescription = label,
-                                tint = if (selected) skin.accentDeep else skin.sub,
+                                iconOf(item),
+                                contentDescription = item.label,
+                                tint = if (isSelected) skin.accentDeep else skin.sub,
                                 modifier = Modifier.size(skin.ui(21f)),
                             )
                         }
                     } else {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(
-                                icon,
-                                contentDescription = label,
-                                tint = if (selected) skin.accent else skin.sub,
+                                iconOf(item),
+                                contentDescription = item.label,
+                                tint = if (isSelected) skin.accent else skin.sub,
                                 modifier = Modifier.size(skin.ui(21f + lift * 2f)),
                             )
                             Spacer(Modifier.height(4.dp))
                             Box(
                                 Modifier
                                     .size(4.dp)
-                                    .background(if (selected) skin.accent else Color.Transparent, CircleShape)
+                                    .background(if (isSelected) skin.accent else Color.Transparent, CircleShape)
                             )
                         }
                     }

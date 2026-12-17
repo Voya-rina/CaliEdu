@@ -1,3 +1,5 @@
+gradle.startParameter.isParallelProjectExecutionEnabled = false
+
 pluginManagement {
     repositories {
         maven("https://maven.aliyun.com/repository/gradle-plugin")

@@ -1,5 +1,8 @@
 package com.voyarina.caliedu.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,15 +30,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -53,9 +61,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.voyarina.caliedu.core.Category
 import com.voyarina.caliedu.core.Track
+import com.voyarina.caliedu.core.TrackDetector
 import com.voyarina.caliedu.data.LessonRecord
 import com.voyarina.caliedu.data.Mistake
 import com.voyarina.caliedu.data.Stats
@@ -73,6 +85,10 @@ private data class MistakeRow(val record: LessonRecord, val mistake: Mistake)
 @Composable
 fun RecordsScreen(
     records: List<LessonRecord>,
+    input: String,
+    onInput: (String) -> Unit,
+    onStartTrack: (Track) -> Unit,
+    onFile: (Uri) -> Unit,
     tab: Int,
     filter: String,
     showStats: Boolean,
@@ -87,10 +103,10 @@ fun RecordsScreen(
     onReview: () -> Unit,
     onSample: (Track) -> Unit,
     onDocSample: () -> Unit,
-    onStart: () -> Unit,
     onClear: () -> Unit,
 ) {
     val skin = LocalSkin.current
+    var composerFocused by remember { mutableStateOf(false) }
     var managing by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmClearMistakes by remember { mutableStateOf(false) }
@@ -162,6 +178,22 @@ fun RecordsScreen(
             .imePadding()
             .padding(horizontal = 22.dp)
     ) {
+        Spacer(Modifier.height(14.dp))
+        QuestionComposer(
+            modifier = if (composerFocused) {
+                Modifier.weight(1f).fillMaxWidth()
+            } else {
+                Modifier.fillMaxWidth().height(skin.ui(112f))
+            },
+            input = input,
+            onInput = onInput,
+            onStart = onStartTrack,
+            onFile = onFile,
+            focused = composerFocused,
+            onFocusChange = { composerFocused = it },
+        )
+        if (!composerFocused) {
+        Column(Modifier.weight(1f)) {
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("记录", fontSize = skin.fs(20f), fontWeight = FontWeight.Bold, color = skin.text)
@@ -252,7 +284,7 @@ fun RecordsScreen(
         }
 
         when {
-            records.isEmpty() -> Box(Modifier.weight(1f)) { EmptyRecords(onStart) }
+            records.isEmpty() -> Box(Modifier.weight(1f)) { EmptyRecords { composerFocused = true } }
 
             tab == 1 && mistakes.isEmpty() -> Box(
                 Modifier.weight(1f).fillMaxWidth(),
@@ -339,6 +371,8 @@ fun RecordsScreen(
                 }
                 item { Spacer(Modifier.height(12.dp)) }
             }
+        }
+        }
         }
     }
 
@@ -664,6 +698,194 @@ private fun Tabs(left: String, right: String, selected: Int, onSelect: (Int) -> 
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun QuestionComposer(
+    modifier: Modifier,
+    input: String,
+    onInput: (String) -> Unit,
+    onStart: (Track) -> Unit,
+    onFile: (Uri) -> Unit,
+    focused: Boolean,
+    onFocusChange: (Boolean) -> Unit,
+) {
+    val skin = LocalSkin.current
+    val cardShape = remember(skin) { RoundedCornerShape(skin.radiusCard) }
+    val ready = input.isNotBlank()
+    val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
+    val fieldFocus = remember { FocusRequester() }
+    var typeOpen by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val route = remember(input) {
+        if (input.isBlank()) null else TrackDetector.detect(input)
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onFile(uri)
+    }
+    LaunchedEffect(focused) {
+        if (focused) runCatching { fieldFocus.requestFocus() }
+    }
+
+    Box(
+        modifier
+            .background(skin.surface, cardShape)
+            .let { base ->
+                if (skin.borderWidth > 0.dp) base.border(skin.borderWidth, skin.line, cardShape) else base
+            }
+    ) {
+        if (input.isEmpty() && !focused) {
+            Column(
+                Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    "粘一道题，\n或一段代码。",
+                    fontSize = skin.bodySize,
+                    lineHeight = skin.bodyLine,
+                    color = skin.sub.copy(alpha = 0.85f),
+                )
+            }
+        }
+
+        BasicTextField(
+            value = input,
+            onValueChange = onInput,
+            textStyle = TextStyle(fontSize = skin.bodySize, lineHeight = skin.bodyLine, color = skin.text),
+            cursorBrush = SolidColor(skin.accent),
+            modifier = Modifier
+                .fillMaxSize()
+                .focusRequester(fieldFocus)
+                .onFocusChanged { onFocusChange(it.isFocused) }
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 54.dp)
+                .verticalScroll(rememberScrollState()),
+        )
+
+        Row(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 10.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .background(skin.codeBg, CircleShape)
+                    .clickable {
+                        val text = clipboard.getText()?.text
+                        if (!text.isNullOrBlank()) onInput(text)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.ContentPaste,
+                    contentDescription = "从剪贴板粘贴",
+                    tint = skin.sub,
+                    modifier = Modifier.size(skin.ui(16f)),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .background(skin.codeBg, CircleShape)
+                    .clickable { picker.launch(arrayOf("*/*")) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.FileOpen,
+                    contentDescription = "从文件导入",
+                    tint = skin.sub,
+                    modifier = Modifier.size(skin.ui(16f)),
+                )
+            }
+            if (input.isNotEmpty()) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier
+                        .background(skin.codeBg, RoundedCornerShape(100.dp))
+                        .clickable { confirmClear = true }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text("清空", fontSize = skin.fs(11f), color = skin.sub)
+                }
+            }
+            if (focused) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .background(skin.codeBg, CircleShape)
+                        .clickable { focusManager.clearFocus() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.KeyboardHide,
+                        contentDescription = "收起输入",
+                        tint = skin.sub,
+                        modifier = Modifier.size(skin.ui(16f)),
+                    )
+                }
+            }
+            if (route != null && !focused) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "${route.label} · ${TrackDetector.why(route)}",
+                    fontSize = skin.fs(10.5f),
+                    color = skin.sub,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 10.dp, bottom = 8.dp)
+                .size(42.dp)
+                .background(if (ready) skin.accent else skin.codeBg, CircleShape)
+                .clickable {
+                    if (!ready) return@clickable
+                    focusManager.clearFocus()
+                    typeOpen = true
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = "拆解",
+                tint = if (ready) skin.onAccent else skin.sub,
+                modifier = Modifier.size(skin.ui(19f)),
+            )
+        }
+    }
+
+    if (typeOpen) {
+        TypeSheet(
+            suggested = route ?: Track.GENERAL,
+            onPick = { track ->
+                typeOpen = false
+                focusManager.clearFocus()
+                onStart(track)
+            },
+            onDismiss = { typeOpen = false },
+        )
+    }
+
+    if (confirmClear) {
+        ConfirmDialog(
+            title = "清空输入",
+            message = "粘进来的题会被删掉。这道题还没开始拆，删了就没了。",
+            confirmText = "清空",
+            onConfirm = {
+                confirmClear = false
+                onInput("")
+            },
+            onDismiss = { confirmClear = false },
+        )
     }
 }
 

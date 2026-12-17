@@ -20,6 +20,8 @@
     build.ps1 build debug -Clean -NoPause
     build.ps1 -Channel debug -NoPause      # 等价于 install debug
 
+  直接双击（无参数）时循环运行：一轮结束后按回车从头再来，输入 q 退出。
+
   构建产物固定在 app\build\outputs\apk\<通道>\ 下。
 #>
 [CmdletBinding(PositionalBinding = $false)]
@@ -40,6 +42,7 @@ $AppId    = 'com.voyarina.caliedu'
 $Activity = 'com.voyarina.caliedu/.MainActivity'
 $script:Adb = $null
 $script:Jdk = $null
+$script:LoopMode = $false
 
 $Apks = [ordered]@{
     release = Join-Path $Root 'app\build\outputs\apk\release\app-release.apk'
@@ -66,8 +69,14 @@ function Step {
 function Finish {
     param([int]$Code = 0)
     Say ''
-    if (-not $NoPause) { Read-Host '按回车关闭' | Out-Null }
-    exit $Code
+    if (-not $script:LoopMode) {
+        if (-not $NoPause) { Read-Host '按回车关闭' | Out-Null }
+        exit $Code
+    }
+    $tip = if ($Code -eq 0) { '按回车进入下一轮' } else { '按回车重新来一轮' }
+    $answer = Read-Host ("  {0}，输入 q 退出" -f $tip)
+    if ($answer -match '^(q|quit|exit|n|no)$') { exit $Code }
+    throw '__CALIEDU_NEXT_ROUND__'
 }
 
 function Fail {
@@ -572,6 +581,9 @@ function Invoke-Uninstall {
 
 # ---------------------------------------------------------------- 参数解析
 
+# 无参数、无 -NoPause 的双击运行才循环
+$script:LoopMode = ($PSBoundParameters.Count -eq 0) -and (-not $NoPause)
+
 # 兼容 -Channel 参数
 $cliChannel = $PSBoundParameters.ContainsKey('Channel') -and $Channel
 
@@ -600,64 +612,83 @@ if ($cliInput) {
     }
 }
 
+$cliCommand = $command
+
 # ---------------------------------------------------------------- 主流程
 
-Show-Header
-Show-Status
-
-# 第一次进入选择前问一句版本号；带参数启动的流程不打断。
+# 带参数启动的流程不打断
 $auto = $PSBoundParameters.Count -gt 0 -or $cliChannel -or $NoPause -or $Fast -or $cliInput
-if (-not $auto) { Update-Version }
 
-# 没有命令行参数才问；问了就一次输入定死，不再追问
-while (-not $command) {
-    # [修复] 把 $Fast 也算上，单独 -Fast / /fast 才能直接进 fast 安装
-    if ($cliChannel -or $NoPause -or $Fast) {
-        $command = @{
-            Action  = if ($Fast) { 'install' } else { 'all' }
-            Channel = if ($Channel) { $Channel } else { 'release' }
-            Fast    = $Fast
+$round = 0
+while ($true) {
+    $round++
+    if ($script:LoopMode -and $round -gt 1) { Clear-Host }
+
+    try {
+        Show-Header
+        Show-Status
+
+        if (-not $auto) { Update-Version }
+
+        $command = if ($script:LoopMode) { $null } else { $cliCommand }
+
+        # 没有命令行参数才问；问了就一次输入定死，不再追问
+        while (-not $command) {
+            # [修复] 把 $Fast 也算上，单独 -Fast / /fast 才能直接进 fast 安装
+            if ($cliChannel -or $NoPause -or $Fast) {
+                $command = @{
+                    Action  = if ($Fast) { 'install' } else { 'all' }
+                    Channel = if ($Channel) { $Channel } else { 'release' }
+                    Fast    = $Fast
+                }
+            }
+            else {
+                $command = Read-Command
+                if ($command.Action -eq 'refresh') {
+                    Clear-Host
+                    Show-Header
+                    Show-Status
+                    $command = $null    # 刷完继续问
+                }
+            }
         }
-    }
-    else {
-        $command = Read-Command
-        if ($command.Action -eq 'refresh') {
-            Clear-Host
-            Show-Header
-            Show-Status
-            $command = $null    # 刷完继续问
+
+        # [修复] -Fast 与 install 组合统一处理；build 场景忽略 fast
+        if ($Fast) {
+            if ($command.Action -eq 'all' -or $command.Action -eq 'install') {
+                $command.Action = 'install'
+                $command.Fast = $true
+            }
         }
-    }
-}
 
-# [修复] -Fast 与 install 组合统一处理；build 场景忽略 fast
-if ($Fast) {
-    if ($command.Action -eq 'all' -or $command.Action -eq 'install') {
-        $command.Action = 'install'
-        $command.Fast = $true
-    }
-}
-
-if ($Clean) { Say '  附加   先 clean' }
-if ($command.Fast) { Say '  附加   跳过编译' }
-if ($command.Channel) { Say ("  通道   {0}" -f $command.Channel) }
-Say ''
-
-switch ($command.Action) {
-    'build' {
-        Invoke-Build -Channel $command.Channel
-    }
-    'all' {
-        Invoke-Build -Channel $command.Channel
+        if ($Clean) { Say '  附加   先 clean' }
+        if ($command.Fast) { Say '  附加   跳过编译' }
+        if ($command.Channel) { Say ("  通道   {0}" -f $command.Channel) }
         Say ''
-        Invoke-Install -Channel $command.Channel -BuildFirst $false
-    }
-    'install' {
-        Invoke-Install -Channel $command.Channel -BuildFirst (-not $command.Fast)
-    }
-    'uninstall' {
-        Invoke-Uninstall
-    }
-}
 
-Finish 0
+        switch ($command.Action) {
+            'build' {
+                Invoke-Build -Channel $command.Channel
+            }
+            'all' {
+                Invoke-Build -Channel $command.Channel
+                Say ''
+                Invoke-Install -Channel $command.Channel -BuildFirst $false
+            }
+            'install' {
+                Invoke-Install -Channel $command.Channel -BuildFirst (-not $command.Fast)
+            }
+            'uninstall' {
+                Invoke-Uninstall
+            }
+        }
+
+        Finish 0
+    }
+    catch {
+        if ($_.Exception.Message -eq '__CALIEDU_NEXT_ROUND__') { continue }
+        throw
+    }
+
+    break
+}

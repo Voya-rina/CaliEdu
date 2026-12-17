@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.voyarina.caliedu.llm.DayUsage
 import com.voyarina.caliedu.ui.UiStyle
@@ -29,6 +30,27 @@ enum class ChannelMode(val key: String, val label: String, val note: String) {
 
     companion object {
         fun of(key: String?): ChannelMode = entries.firstOrNull { it.key == key } ?: DIRECT
+    }
+}
+
+/** 底栏（Dock）上可以摆的栏目。顺序和显隐由用户在设置里调。 */
+enum class DockItem(val key: String, val label: String) {
+    RECORDS("records", "记录"),
+    READING("reading", "阅读"),
+    QUIZ("quiz", "答题"),
+    SETTINGS("settings", "设置"),
+    ;
+
+    companion object {
+        val DEFAULT_ORDER: List<String> = entries.map { it.key }
+
+        fun of(key: String?): DockItem? = entries.firstOrNull { it.key == key?.trim() }
+
+        /** 补全没记录的、去重，老存档里只有一部分也能拼出完整顺序。 */
+        fun normalize(raw: List<String>): List<String> {
+            val seen = raw.mapNotNull { of(it)?.key }.distinct()
+            return seen + DEFAULT_ORDER.filterNot { it in seen }
+        }
     }
 }
 
@@ -131,9 +153,13 @@ class SettingsStore(private val context: Context) {
     private val keyTheme = stringPreferencesKey("theme_mode")
     private val keyScale = floatPreferencesKey("text_scale")
     private val keyLibrary = stringPreferencesKey("pdf_library")
+    private val keyQuizLibrary = stringPreferencesKey("quiz_library")
+    private val keyWrongBook = stringPreferencesKey("quiz_wrong_book")
     private val keyReadingBar = booleanPreferencesKey("reading_toggle_bar")
     private val keyStats = booleanPreferencesKey("records_stats")
     private val keyRecentRule = stringPreferencesKey("recent_rule")
+    private val keyDockOrder = stringPreferencesKey("dock_order")
+    private val keyDockHidden = stringSetPreferencesKey("dock_hidden")
 
     /** 解一次密要进 Keystore，而 DataStore 每次改风格/字号都会重新发一遍，缓存住省这趟。 */
     private var sealed: String? = null
@@ -169,6 +195,12 @@ class SettingsStore(private val context: Context) {
 
     val statsFlow: Flow<Boolean> = context.dataStore.data.map { p -> p[keyStats] ?: true }
 
+    val dockFlow: Flow<Pair<List<String>, Set<String>>> = context.dataStore.data.map { p ->
+        val order = DockItem.normalize(p[keyDockOrder].orEmpty().split(',').filter { it.isNotBlank() })
+        val hidden = (p[keyDockHidden] ?: emptySet()).mapNotNull { DockItem.of(it)?.key }.toSet()
+        order to hidden
+    }
+
     val recentRuleFlow: Flow<String> =
         context.dataStore.data.map { p -> RecentLimit.of(p[keyRecentRule]).key }
 
@@ -177,6 +209,20 @@ class SettingsStore(private val context: Context) {
         if (raw.isNullOrBlank()) PdfLibrary() else runCatching {
             Json { ignoreUnknownKeys = true }.decodeFromString<PdfLibrary>(raw)
         }.getOrDefault(PdfLibrary())
+    }
+
+    val quizLibraryFlow: Flow<QuizLibrary> = context.dataStore.data.map { p ->
+        val raw = p[keyQuizLibrary]
+        if (raw.isNullOrBlank()) QuizLibrary() else runCatching {
+            Json { ignoreUnknownKeys = true }.decodeFromString<QuizLibrary>(raw)
+        }.getOrDefault(QuizLibrary())
+    }
+
+    val wrongBookFlow: Flow<WrongBook> = context.dataStore.data.map { p ->
+        val raw = p[keyWrongBook]
+        if (raw.isNullOrBlank()) WrongBook() else runCatching {
+            Json { ignoreUnknownKeys = true }.decodeFromString<WrongBook>(raw)
+        }.getOrDefault(WrongBook())
     }
 
     suspend fun current(): LlmSettings = flow.first()
@@ -216,6 +262,13 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { p -> p[keyStats] = on }
     }
 
+    suspend fun saveDock(order: List<String>, hidden: Set<String>) {
+        context.dataStore.edit { p ->
+            p[keyDockOrder] = order.joinToString(",")
+            p[keyDockHidden] = hidden
+        }
+    }
+
     suspend fun saveRecentRule(key: String) {
         val rule = RecentLimit.of(key).key
         context.dataStore.edit { p -> p[keyRecentRule] = rule }
@@ -223,6 +276,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveLibrary(library: PdfLibrary) {
         context.dataStore.edit { p -> p[keyLibrary] = Json.encodeToString(library) }
+    }
+
+    suspend fun saveQuizLibrary(library: QuizLibrary) {
+        context.dataStore.edit { p -> p[keyQuizLibrary] = Json.encodeToString(library) }
+    }
+
+    suspend fun saveWrongBook(book: WrongBook) {
+        context.dataStore.edit { p -> p[keyWrongBook] = Json.encodeToString(book) }
     }
 
     private val keyUsageDay = stringPreferencesKey("usage_day")

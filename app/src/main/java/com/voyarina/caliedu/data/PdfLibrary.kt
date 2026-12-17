@@ -41,11 +41,31 @@ data class PdfItem(
     }
 }
 
+/** 一个被选进来的资料文件夹（或内置的本机资料夹）的扫描结果。 */
+@Serializable
+@Immutable
+data class LibraryFolder(
+    val treeUri: String = "",
+    val folderName: String = "",
+    val folderPath: String = "",
+    val scannedAt: Long = 0L,
+    val items: List<PdfItem> = emptyList(),
+) {
+    val vault: Boolean get() = treeUri.startsWith("vault:")
+
+    /** 文件夹栏显示：优先完整路径；旧记录没有路径时退回文件夹名，也带上末尾分隔符。 */
+    val label: String
+        get() = folderPath.ifBlank { folderName.ifBlank { "已选文件夹" }.trimEnd('\\', '/') + "\\" }
+}
+
 /**
  * 用户收进资料夹的文件。
  *
- * [items] 是指定文件夹扫描出来的，[extraItems] 是单独挑进来的几个文件。
+ * [folders] 是选进来的文件夹扫描结果（可以有多个），[extraItems] 是单独挑进来的几个文件。
  * 两者分开存：重新扫描文件夹时不能把单独挑的那些冲掉。
+ *
+ * [treeUri] / [folderName] / [folderPath] / [items] 是单文件夹时代的旧字段，
+ * 只用来读老存档；新数据一律写进 [folders]。
  */
 @Serializable
 @Immutable
@@ -59,15 +79,28 @@ data class PdfLibrary(
     val extraItems: List<PdfItem> = emptyList(),
     /** 用户手动移出列表的那几个。重扫文件夹时会照着这份名单把它们继续藏起来。 */
     val hidden: List<String> = emptyList(),
+    val folders: List<LibraryFolder> = emptyList(),
 ) {
-    val picked: Boolean get() = treeUri.isNotBlank()
+    /** 统一视图：新数据看 [folders]，老存档退回单文件夹字段。 */
+    val allFolders: List<LibraryFolder>
+        get() = if (folders.isNotEmpty()) folders
+        else if (treeUri.isNotBlank() || folderName.isNotBlank() || items.isNotEmpty())
+            listOf(LibraryFolder(treeUri, folderName, folderPath, scannedAt, items))
+        else emptyList()
 
-    /** 文件夹栏显示：优先完整路径；旧记录没有路径时退回文件夹名，也带上末尾分隔符。 */
+    val picked: Boolean get() = allFolders.isNotEmpty()
+
+    /** 文件夹栏显示：单个时显示路径；多个时只说个数，各目录在列表里分别展开。 */
     val folderLabel: String
-        get() = folderPath.ifBlank { folderName.ifBlank { "已选文件夹" }.trimEnd('\\', '/') + "\\" }
+        get() = when {
+            allFolders.isEmpty() -> "已选文件夹\\"
+            allFolders.size == 1 -> allFolders[0].label
+            else -> "${allFolders.size} 个文件夹"
+        }
 
-    /** 列表里真正要显示的：扫描结果在前，单独挑的在后，同一个文件只留一条。 */
-    val allItems: List<PdfItem> get() = (items + extraItems).distinctBy { it.uri }
+    /** 列表里真正要显示的：各文件夹扫描结果在前，单独挑的在后，同一个文件只留一条。 */
+    val allItems: List<PdfItem>
+        get() = (allFolders.flatMap { it.items } + extraItems).distinctBy { it.uri }
 
     /** 界面上看得见的那些。PDF 关掉之后，之前收过的也不会再冒出来。 */
     val visibleItems: List<PdfItem>
@@ -81,10 +114,24 @@ data class PdfLibrary(
 
     val hasAny: Boolean get() = visibleItems.isNotEmpty()
 
+    /** 用户自己选的 SAF 文件夹（不含内置本机资料夹）。 */
+    val userFolders: List<LibraryFolder> get() = allFolders.filterNot { it.vault }
+
+    /**
+     * 把文件夹列表整个换掉。旧字段同步清空，避免下次序列化还把老的单文件夹数据带出去。
+     */
+    fun withFolders(list: List<LibraryFolder>): PdfLibrary = copy(
+        folders = list.distinctBy { it.treeUri },
+        treeUri = "",
+        folderName = "",
+        folderPath = "",
+        scannedAt = 0L,
+        items = emptyList(),
+    )
+
     /** 收一个单独挑的文件。已经在文件夹扫描里出现的，不再重复记一份。 */
     fun plus(item: PdfItem): PdfLibrary {
-        if (items.any { it.uri == item.uri }) return this.copy(hidden = hidden - item.uri)
-        if (extraItems.any { it.uri == item.uri }) return this.copy(hidden = hidden - item.uri)
+        if (allItems.any { it.uri == item.uri }) return this.copy(hidden = hidden - item.uri)
         return copy(extraItems = extraItems + item, hidden = hidden - item.uri)
     }
 
@@ -149,10 +196,13 @@ object PdfScanner {
         DocumentsContract.Document.COLUMN_LAST_MODIFIED,
     )
 
-    fun scan(context: Context, tree: Uri): PdfLibrary {
+    fun scan(context: Context, tree: Uri): PdfLibrary =
+        PdfLibrary().withFolders(listOf(scanFolder(context, tree)))
+
+    fun scanFolder(context: Context, tree: Uri): LibraryFolder {
         val resolver = context.contentResolver
         val rootId = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull()
-            ?: return PdfLibrary(treeUri = tree.toString())
+            ?: return LibraryFolder(treeUri = tree.toString(), folderName = "已选文件夹")
 
         val folderName = runCatching {
             resolver.query(DocumentsContract.buildDocumentUriUsingTree(tree, rootId), arrayOf(
@@ -163,7 +213,7 @@ object PdfScanner {
         val items = mutableListOf<PdfItem>()
         walk(resolver, tree, rootId, 0, "", items)
 
-        return PdfLibrary(
+        return LibraryFolder(
             treeUri = tree.toString(),
             folderName = folderName.ifBlank { "已选文件夹" },
             folderPath = folderPathFromDocumentId(rootId),

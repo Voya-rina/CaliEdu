@@ -20,11 +20,14 @@ import com.voyarina.caliedu.core.Category
 import com.voyarina.caliedu.core.Progress
 import com.voyarina.caliedu.core.Qa
 import com.voyarina.caliedu.core.QaParser
+import com.voyarina.caliedu.core.QuizQuestion
+import com.voyarina.caliedu.core.QuizType
 import com.voyarina.caliedu.core.Subject
 import com.voyarina.caliedu.core.Track
 import com.voyarina.caliedu.core.TrackDetector
 import com.voyarina.caliedu.core.Verdict
 import com.voyarina.caliedu.data.ChannelMode
+import com.voyarina.caliedu.data.DockItem
 import com.voyarina.caliedu.data.LessonRecord
 import com.voyarina.caliedu.data.LessonStore
 import com.voyarina.caliedu.data.Mistake
@@ -33,12 +36,20 @@ import com.voyarina.caliedu.data.PdfLibrary
 import com.voyarina.caliedu.data.PdfText
 import com.voyarina.caliedu.data.Review
 import com.voyarina.caliedu.data.PdfScanner
+import com.voyarina.caliedu.data.QuizFile
+import com.voyarina.caliedu.data.QuizFolder
+import com.voyarina.caliedu.data.QuizLibrary
+import com.voyarina.caliedu.data.QuizScanner
+import com.voyarina.caliedu.data.Vault
 import com.voyarina.caliedu.data.RecentLimit
 import com.voyarina.caliedu.data.SUPPORTED_HINT
 import com.voyarina.caliedu.data.LlmSettings
 import com.voyarina.caliedu.data.SettingsStore
+import com.voyarina.caliedu.data.TextDecode
 import com.voyarina.caliedu.data.TextScale
 import com.voyarina.caliedu.data.ThemeMode
+import com.voyarina.caliedu.data.WrongBook
+import com.voyarina.caliedu.data.WrongEntry
 import com.voyarina.caliedu.data.withoutMistake
 import com.voyarina.caliedu.data.withoutMistakes
 import com.voyarina.caliedu.llm.ChatException
@@ -69,7 +80,56 @@ import kotlin.math.roundToInt
 import java.io.File
 import java.util.UUID
 
-enum class Screen { HOME, RECORDS, SETTINGS, STYLE, MODEL, TERMINAL, LIBRARY, LESSON, PLAY, REVIEW }
+enum class Screen { RECORDS, SETTINGS, STYLE, MODEL, TERMINAL, LIBRARY, QUIZ, LESSON, PLAY, REVIEW }
+
+/** 一轮刷题里某道题的作答记录。 */
+data class QuizRecord(val response: String, val correct: Boolean)
+
+/**
+ * 正在刷的一轮题。退出刷题页时先留着（挂起在「继续上次」里），
+ * 不因为误触返回键就把刚做的几十道清掉。
+ */
+@Immutable
+data class QuizSession(
+    val key: String = "",
+    val title: String = "",
+    val source: String = "",
+    val questions: List<QuizQuestion> = emptyList(),
+    /** 每道题来自哪个 CSV 的 uri，和 [questions] 对齐；错题归类和按题库筛错题用。 */
+    val origins: List<String> = emptyList(),
+    /** 每题一条作答记录，未答为 null；长度与 [questions] 对齐，回看/跳题都不丢状态。 */
+    val answers: List<QuizRecord?> = emptyList(),
+    val index: Int = 0,
+    /** 多选还没到判定时的临时勾选。 */
+    val selected: String = "",
+    /** 已点开参考答案的简答题下标（还没自评）。 */
+    val revealed: Set<Int> = emptySet(),
+    /** 速读模式：整份题库连着往下翻，只看不答。 */
+    val quickRead: Boolean = false,
+    /** 刚答对，界面等半秒自动翻到下一题。 */
+    val autoNext: Boolean = false,
+    val finished: Boolean = false,
+    val updatedAt: Long = 0L,
+) {
+    val total: Int get() = questions.size
+    val current: QuizQuestion? get() = questions.getOrNull(index)
+    fun answerAt(i: Int): QuizRecord? = answers.getOrNull(i)
+    val currentAnswer: QuizRecord? get() = answerAt(index)
+    val answered: Int get() = answers.count { it != null }
+    val correctCount: Int get() = answers.count { it?.correct == true }
+    val wrongIndices: List<Int> get() = answers.mapIndexedNotNull { i, r -> if (r != null && !r.correct) i else null }
+    val revealedNow: Boolean get() = index in revealed
+}
+
+/** 题库列表按「文件夹 → 子目录」分组后的一组 CSV。 */
+data class QuizGroup(
+    val folder: QuizFolder,
+    val dir: String,
+    val files: List<QuizFile>,
+) {
+    val label: String get() = dir.substringAfterLast('/').ifBlank { "全部" }
+    val total: Int get() = files.sumOf { it.total }
+}
 
 /** 从讲义出题的四种方式：遮罩在本地完成，其余三种都走模型。 */
 enum class QuizMode { MASK, CHOICE, FILL, VARIANT }
@@ -141,7 +201,7 @@ data class ReviewItem(
 
 @Immutable
 data class UiState(
-    val screen: Screen = Screen.HOME,
+    val screen: Screen = Screen.RECORDS,
     val plan: LessonPlan? = null,
     val contents: Map<Int, StepContent> = emptyMap(),
     val progress: Progress = Progress(),
@@ -180,6 +240,9 @@ data class UiState(
     val statsStrip: Boolean = true,
     /** 首页「最近」按条数或按时间二选一，存的是 RecentLimit 的 key。 */
     val recentRule: String = RecentLimit.DEFAULT,
+    /** Dock 栏全部栏目的顺序（含被隐藏的）与隐藏集合。 */
+    val dockOrder: List<String> = DockItem.DEFAULT_ORDER,
+    val dockHidden: Set<String> = emptySet(),
     /** 这一份讲义按什么标记分节；做题课用不上，恒为 auto。 */
     val mark: String = MdLesson.MARK_AUTO,
     val toast: String? = null,
@@ -196,6 +259,15 @@ data class UiState(
     val textScale: Float = 1f,
     val library: PdfLibrary = PdfLibrary(),
     val libraryBusy: Boolean = false,
+    /** 资料页当前分支：0 阅读 / 1 答题。 */
+    val libraryTab: Int = 0,
+    val quizLibrary: QuizLibrary = QuizLibrary(),
+    val quizBusy: Boolean = false,
+    /** 可以同时挂起多轮刷题，未完成的在答题页置顶显示进度。 */
+    val quizSessions: List<QuizSession> = emptyList(),
+    val activeQuizKey: String = "",
+    /** 跨轮次累计的错题本。 */
+    val wrongBook: WrongBook = WrongBook(),
     val reviewQueue: List<ReviewItem> = emptyList(),
     val reviewIdx: Int = 0,
     val reviewRevealed: Boolean = false,
@@ -205,13 +277,15 @@ data class UiState(
     /** 这一课里已经过关的步（从 0 起）。翻回去看一眼，不用把中间几步重答一遍。 */
     val passed: Set<Int> = emptySet(),
     /** 这一课是从哪进来的：退出要回原处，从记录进来的不该被送回首页。 */
-    val lessonReturn: Screen = Screen.HOME,
+    val lessonReturn: Screen = Screen.RECORDS,
     /** 复习是从首页还是记录页进来的，退出去要回到原处。 */
     val reviewReturn: Screen = Screen.RECORDS,
 ) {
     val stepCount: Int get() = plan?.steps?.size ?: 0
     val brief get() = plan?.steps?.getOrNull(progress.idx)
     val content get() = brief?.let { contents[it.n] }
+    /** 当前打开的那一轮刷题；没有打开时为空。 */
+    val quiz: QuizSession? get() = quizSessions.firstOrNull { it.key == activeQuizKey }
 
     /**
      * 讲义型课程：整门课都没有提问，只有正文。
@@ -289,7 +363,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun lessonReturnOf(): Screen = when (state.screen) {
         Screen.RECORDS -> Screen.RECORDS
         Screen.LIBRARY -> Screen.LIBRARY
-        else -> Screen.HOME
+        else -> Screen.RECORDS
     }
 
     init {
@@ -315,22 +389,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             store.recentRuleFlow.collect { saved -> state = state.copy(recentRule = saved) }
         }
         viewModelScope.launch {
+            store.dockFlow.collect { (order, hidden) -> state = state.copy(dockOrder = order, dockHidden = hidden) }
+        }
+        viewModelScope.launch {
             store.libraryFlow.collect { saved -> state = state.copy(library = saved) }
         }
-        // 每次进程启动都重扫一次：文件夹里新加的讲义不用手动点「重新扫描」。
+        // 每次进程启动都重扫一次：文件夹里新加的讲义、题库不用手动点「重新扫描」。
         // 授权失效时保留上次扫到的列表，不在启动瞬间弹错误。
         viewModelScope.launch {
             val saved = store.libraryFlow.first()
-            if (!saved.picked) return@launch
-            val scanned = withContext(Dispatchers.IO) {
-                runCatching { PdfScanner.scan(getApplication(), Uri.parse(saved.treeUri)) }.getOrNull()
-            } ?: return@launch
-            val library = scanned.copy(
-                extraItems = saved.extraItems,
-                hidden = saved.hidden,
-            )
-            store.saveLibrary(library)
+            val library = scanLibraryAll(saved)
+            runCatching { store.saveLibrary(library) }
             state = state.copy(library = library)
+        }
+        viewModelScope.launch {
+            val saved = store.quizLibraryFlow.first()
+            val quizLibrary = scanQuizAll(saved)
+            state = state.copy(quizLibrary = quizLibrary)
+        }
+        viewModelScope.launch {
+            store.wrongBookFlow.collect { saved -> state = state.copy(wrongBook = saved) }
         }
         viewModelScope.launch {
             broker.pending.collect { pending -> state = state.copy(relay = pending) }
@@ -405,6 +483,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun go(screen: Screen) {
         state = state.copy(screen = screen, feedback = null)
         if (screen == Screen.RECORDS) refreshRecords()
+        if (screen == Screen.LIBRARY && state.libraryTab == 1 && !state.quizBusy) refreshQuizVault()
     }
 
     fun goRecords(tab: Int) {
@@ -418,6 +497,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setRecordsFilter(tag: String) {
         state = state.copy(recordsFilter = tag)
+    }
+
+    // ---------------------------------------------------------------- Dock 栏
+
+    /** 点 Dock 上的栏目：阅读 / 答题都落在资料页，区别只是当前分支。 */
+    fun openDock(item: DockItem) {
+        when (item) {
+            DockItem.RECORDS -> {
+                state = state.copy(screen = Screen.RECORDS, feedback = null)
+                refreshRecords()
+            }
+
+            DockItem.READING -> state = state.copy(screen = Screen.LIBRARY, libraryTab = 0, feedback = null)
+
+            DockItem.QUIZ -> {
+                state = state.copy(screen = Screen.LIBRARY, libraryTab = 1, feedback = null)
+                if (!state.quizBusy) refreshQuizVault()
+            }
+
+            DockItem.SETTINGS -> state = state.copy(screen = Screen.SETTINGS, feedback = null)
+        }
+    }
+
+    fun moveDock(key: String, delta: Int) {
+        val order = state.dockOrder.toMutableList()
+        val from = order.indexOf(key)
+        if (from < 0) return
+        val to = (from + delta).coerceIn(0, order.lastIndex)
+        if (to == from) return
+        val moved = order.removeAt(from)
+        order.add(to, moved)
+        val next = DockItem.normalize(order)
+        state = state.copy(dockOrder = next)
+        viewModelScope.launch { store.saveDock(next, state.dockHidden) }
+    }
+
+    fun setDockVisible(key: String, visible: Boolean) {
+        if (DockItem.of(key) == null) return
+        val hidden = if (visible) state.dockHidden - key else state.dockHidden + key
+        if (DockItem.entries.all { it.key in hidden }) {
+            toast("Dock 栏至少留一项")
+            return
+        }
+        state = state.copy(dockHidden = hidden)
+        viewModelScope.launch { store.saveDock(state.dockOrder, hidden) }
     }
 
     /**
@@ -442,6 +566,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun back(): Boolean = when (state.screen) {
+        Screen.QUIZ -> {
+            quizBack()
+            true
+        }
+
         Screen.PLAY -> {
             state = state.copy(screen = Screen.LESSON)
             true
@@ -471,7 +600,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 于是滑出去的根本不是他刚才看的那个界面。
                 // 下一课进来时 startSample / openNew / openRecord 都会整份重置。
                 recordId = "",
-                lessonReturn = Screen.HOME,
+                lessonReturn = Screen.RECORDS,
                 // 退出时把加载态一并按死：不让「正在读题」跟着回到首页。
                 loading = null,
                 // 追问是盖在上面的弹层，退出时必须收起；其余一概留给动画。
@@ -502,12 +631,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             true
         }
 
-        Screen.RECORDS, Screen.SETTINGS, Screen.LIBRARY -> {
-            state = state.copy(screen = Screen.HOME)
-            true
-        }
-
-        Screen.HOME -> false
+        // 三个一级页就是根：返回键交回系统，不再绕回某个中间页。
+        Screen.RECORDS, Screen.SETTINGS, Screen.LIBRARY -> false
     }
 
     fun saveSettings(settings: LlmSettings) {
@@ -517,6 +642,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- 资料夹
 
+    /** 本机专用资料夹 + 用户用 SAF 选的多个文件夹一起重扫。单个文件夹读不了就保留上次结果。 */
+    private suspend fun scanLibraryAll(base: PdfLibrary): PdfLibrary = withContext(Dispatchers.IO) {
+        val ctx = getApplication<Application>()
+        runCatching { Vault.ensure(ctx) }
+        val vault = runCatching { Vault.scanReading(ctx) }.getOrNull()
+        val users = base.allFolders.filterNot { it.vault }.map { folder ->
+            runCatching { PdfScanner.scanFolder(ctx, Uri.parse(folder.treeUri)) }.getOrElse { folder }
+        }
+        base.withFolders(listOfNotNull(vault) + users)
+    }
+
+    private suspend fun scanQuizAll(base: QuizLibrary): QuizLibrary = withContext(Dispatchers.IO) {
+        val ctx = getApplication<Application>()
+        runCatching { Vault.ensure(ctx) }
+        val vault = runCatching { Vault.scanQuiz(ctx) }.getOrNull()
+        val users = base.folders.filterNot { it.vault }.map { folder ->
+            runCatching { QuizScanner.scanFolder(ctx, Uri.parse(folder.treeUri)) }.getOrElse { folder }
+        }
+        QuizLibrary(listOfNotNull(vault) + users)
+    }
+
+    /** 添加一个资料文件夹。可以反复调用叠加多个；同一个文件夹再选一次只是刷新它。 */
     fun importFolder(uri: Uri) {
         val ctx = getApplication<Application>()
         state = state.copy(libraryBusy = true, error = null)
@@ -528,34 +675,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         uri,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION,
                     )
-                    PdfScanner.scan(ctx, uri)
+                    PdfScanner.scanFolder(ctx, uri)
                 }
             }
             result.onSuccess { scanned ->
-                // 单独挑进来的那几个跟文件夹无关，重新扫描不能把它们冲掉；
-                // 手动移出列表的名单也一样——换了文件夹才作废。
-                val sameTree = scanned.treeUri == state.library.treeUri
-                val library = scanned.copy(
-                    extraItems = state.library.extraItems,
-                    hidden = if (sameTree) state.library.hidden else emptyList(),
-                )
-                store.saveLibrary(library)
-                state = state.copy(library = library, libraryBusy = false)
+                val current = state.library
+                // 新加的排在本机资料夹后面、已有用户文件夹的后面；重选同一个就原位替换。
+                val next = current.withFolders(current.allFolders.filterNot { it.treeUri == scanned.treeUri } + scanned)
+                store.saveLibrary(next)
+                state = state.copy(library = next, libraryBusy = false)
+                toast("已添加文件夹：${scanned.folderName.ifBlank { "已选文件夹" }}")
             }.onFailure { e ->
                 state = state.copy(libraryBusy = false, error = "读不了这个文件夹：${e.message ?: e::class.simpleName}")
             }
         }
     }
 
+    fun removeFolder(treeUri: String) {
+        if (treeUri.startsWith("vault:")) return
+        val next = state.library.withFolders(state.library.allFolders.filterNot { it.treeUri == treeUri })
+        state = state.copy(library = next)
+        viewModelScope.launch { store.saveLibrary(next) }
+        toast("已移出文件夹，磁盘上的文件没动")
+    }
+
     fun rescanFolder() {
-        val library = state.library
-        if (!library.picked) return
-        importFolder(Uri.parse(library.treeUri))
+        if (state.libraryBusy) return
+        state = state.copy(libraryBusy = true, error = null)
+        viewModelScope.launch {
+            val next = scanLibraryAll(state.library)
+            runCatching { store.saveLibrary(next) }
+            state = state.copy(library = next, libraryBusy = false)
+        }
     }
 
     fun forgetFolder() {
         state = state.copy(library = PdfLibrary())
-        viewModelScope.launch { store.saveLibrary(PdfLibrary()) }
+        viewModelScope.launch {
+            val next = scanLibraryAll(PdfLibrary())
+            runCatching { store.saveLibrary(next) }
+            state = state.copy(library = next)
+        }
     }
 
     /**
@@ -626,20 +786,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun readText(ctx: Context, uri: Uri, limit: Int = Int.MAX_VALUE): String? = runCatching {
-        ctx.contentResolver.openInputStream(uri)?.use { stream ->
-            stream.bufferedReader().use { reader ->
-                if (limit >= Int.MAX_VALUE) reader.readText()
-                else {
-                    val buffer = CharArray(limit)
-                    var filled = 0
-                    while (filled < limit) {
-                        val read = reader.read(buffer, filled, limit - filled)
-                        if (read <= 0) break
-                        filled += read
-                    }
-                    String(buffer, 0, filled)
+        val stream = if (uri.scheme == "file") {
+            File(uri.path ?: return@runCatching null).inputStream()
+        } else {
+            ctx.contentResolver.openInputStream(uri) ?: return@runCatching null
+        }
+        stream.use { input ->
+            val bytes = if (limit >= Int.MAX_VALUE) input.readBytes() else {
+                val buf = ByteArray(limit)
+                var filled = 0
+                while (filled < limit) {
+                    val read = input.read(buf, filled, limit - filled)
+                    if (read <= 0) break
+                    filled += read
                 }
+                buf.copyOf(filled)
             }
+            TextDecode.decode(bytes)
         }
     }.getOrNull()
 
@@ -743,12 +906,420 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val kept = text.take(MAX_IMPORT_CHARS)
         state = state.copy(
             libraryBusy = false,
-            screen = Screen.HOME,
+            screen = Screen.RECORDS,
             error = null,
         )
         input = kept
         val extra = if (text.length > kept.length) "，只填了前 $MAX_IMPORT_CHARS 字" else ""
         toast("从「${item.name}」取了 ${text.length} 字$extra")
+    }
+
+    // ---------------------------------------------------------------- 答题分支
+
+    fun setLibraryTab(tab: Int) {
+        state = state.copy(libraryTab = if (tab == 1) 1 else 0)
+        if (tab == 1 && !state.quizBusy) refreshQuizVault()
+    }
+
+    /** 只重扫本机「答题」目录：用户刚用电脑往里丢了 CSV，切回列表就能看到。 */
+    fun refreshQuizVault() {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val vault = withContext(Dispatchers.IO) { runCatching { Vault.scanQuiz(ctx) }.getOrNull() } ?: return@launch
+            val users = state.quizLibrary.folders.filterNot { it.vault }
+            state = state.copy(quizLibrary = QuizLibrary(listOf(vault) + users))
+        }
+    }
+
+    fun rescanQuiz() {
+        if (state.quizBusy) return
+        state = state.copy(quizBusy = true, error = null, libraryBusy = true)
+        viewModelScope.launch {
+            val next = scanQuizAll(state.quizLibrary)
+            runCatching { store.saveQuizLibrary(QuizLibrary(next.folders.filterNot { it.vault })) }
+            state = state.copy(quizLibrary = next, quizBusy = false, libraryBusy = false)
+        }
+    }
+
+    fun importQuizFolder(uri: Uri) {
+        val ctx = getApplication<Application>()
+        state = state.copy(quizBusy = true, error = null)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    QuizScanner.scanFolder(ctx, uri)
+                }
+            }
+            result.onSuccess { scanned ->
+                val users = state.quizLibrary.folders.filterNot { it.vault }.filterNot { it.treeUri == scanned.treeUri } + scanned
+                val vault = state.quizLibrary.folders.firstOrNull { it.vault }
+                val next = QuizLibrary(listOfNotNull(vault) + users)
+                runCatching { store.saveQuizLibrary(QuizLibrary(users)) }
+                state = state.copy(quizLibrary = next, quizBusy = false)
+                toast("已添加题库：${scanned.folderName.ifBlank { "已选文件夹" }} · ${scanned.total} 题")
+            }.onFailure { e ->
+                state = state.copy(quizBusy = false, error = "读不了这个题库文件夹：${e.message ?: e::class.simpleName}")
+            }
+        }
+    }
+
+    fun removeQuizFolder(treeUri: String) {
+        if (treeUri.startsWith(QuizFolder.VAULT_PREFIX)) return
+        val users = state.quizLibrary.folders.filterNot { it.vault }.filterNot { it.treeUri == treeUri }
+        val vault = state.quizLibrary.folders.firstOrNull { it.vault }
+        state = state.copy(quizLibrary = QuizLibrary(listOfNotNull(vault) + users))
+        viewModelScope.launch { store.saveQuizLibrary(QuizLibrary(users)) }
+        toast("已移出题库文件夹，磁盘上的文件没动")
+    }
+
+    /** 开始刷一个 CSV：读原文 → 解析 → 开一轮。同一份还有没做完的就直接接着做。 */
+    fun startQuizFile(file: QuizFile) = startQuiz(listOf(file), file.title)
+
+    /** 把一组 CSV 合成一轮（按文件顺序拼起来）。 */
+    fun startQuizGroup(files: List<QuizFile>, title: String) = startQuiz(files, title)
+
+    private fun startQuiz(files: List<QuizFile>, title: String) {
+        val usable = files.filter { it.error.isBlank() && it.total > 0 }
+        if (usable.isEmpty()) {
+            toast("这里面没有能刷的题")
+            return
+        }
+        val source = usable.joinToString("|") { it.uri }
+        val key = "$title::$source"
+        val existing = state.quizSessions.firstOrNull { it.key == key && !it.finished }
+        if (existing != null) {
+            state = state.copy(screen = Screen.QUIZ, libraryTab = 1, activeQuizKey = key)
+            return
+        }
+        val ctx = getApplication<Application>()
+        state = state.copy(quizBusy = true, error = null)
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                usable.flatMap { file ->
+                    val uri = Uri.parse(file.uri)
+                    val text = if (uri.scheme == "file") {
+                        runCatching { TextDecode.decode(File(uri.path ?: "").readBytes()) }.getOrNull()
+                    } else {
+                        QuizScanner.readText(ctx, uri)
+                    }
+                    if (text.isNullOrBlank()) emptyList()
+                    else com.voyarina.caliedu.core.QuestionCsv.parse(text, file.name).questions.map { it to file.uri }
+                }
+            }
+            if (loaded.isEmpty()) {
+                state = state.copy(quizBusy = false)
+                toast("这些文件现在读不出题来")
+                return@launch
+            }
+            val questions = loaded.map { it.first }
+            val session = QuizSession(
+                key = key,
+                title = title,
+                source = source,
+                questions = questions,
+                origins = loaded.map { it.second },
+                answers = List(questions.size) { null },
+                updatedAt = System.currentTimeMillis(),
+            )
+            val sessions = state.quizSessions.filterNot { it.key == key || it.finished } + session
+            state = state.copy(
+                quizBusy = false,
+                screen = Screen.QUIZ,
+                libraryTab = 1,
+                activeQuizKey = key,
+                quizSessions = sessions,
+            )
+        }
+    }
+
+    private fun activeSession(): QuizSession? =
+        state.quizSessions.firstOrNull { it.key == state.activeQuizKey }
+
+    private fun putSession(session: QuizSession) {
+        state = state.copy(
+            quizSessions = state.quizSessions.map { if (it.key == session.key) session else it }
+        )
+    }
+
+    private fun recordAnswer(session: QuizSession, response: String, correct: Boolean) {
+        val list = session.answers.toMutableList()
+        if (session.index !in list.indices) return
+        list[session.index] = QuizRecord(response, correct)
+        val now = System.currentTimeMillis()
+        putSession(
+            session.copy(
+                answers = list,
+                selected = "",
+                autoNext = correct,
+                updatedAt = now,
+            )
+        )
+        session.current?.let { q ->
+            syncWrongBook(q, session.title, session.origins.getOrNull(session.index).orEmpty(), correct, now)
+        }
+    }
+
+    /** 答错记进错题本；再答对就划掉。 */
+    private fun syncWrongBook(question: QuizQuestion, from: String, origin: String, correct: Boolean, now: Long) {
+        val book = if (correct) state.wrongBook.remove(question) else state.wrongBook.add(question, from, origin, now)
+        if (book == state.wrongBook) return
+        state = state.copy(wrongBook = book)
+        viewModelScope.launch { runCatching { store.saveWrongBook(book) } }
+    }
+
+    /**
+     * 按下选项即作答：单选取该字母、判断取 √/×，立刻判定；
+     * 多选先勾选，勾满答案数就自动判，不够时也可以手动确认。
+     */
+    fun quizSelect(value: String) {
+        val s = activeSession() ?: return
+        if (s.finished || s.currentAnswer != null) return
+        val q = s.current ?: return
+        when (q.type) {
+            QuizType.SINGLE, QuizType.JUDGE -> {
+                val resp = if (q.type == QuizType.JUDGE) (com.voyarina.caliedu.core.QuestionCsv.normalizeJudge(value) ?: value) else value
+                recordAnswer(s, resp, q.check(resp))
+            }
+
+            QuizType.MULTIPLE -> {
+                val ch = value.firstOrNull() ?: return
+                val set = s.selected.toCharArray().filter { it in 'A'..'H' }.toMutableSet()
+                if (!set.add(ch)) set.remove(ch)
+                val sel = set.sorted().joinToString("")
+                val next = s.copy(selected = sel, updatedAt = System.currentTimeMillis())
+                if (sel.isNotEmpty() && sel.length >= q.correctKeys.size) {
+                    recordAnswer(next, sel, q.check(sel))
+                } else {
+                    putSession(next)
+                }
+            }
+
+            else -> Unit
+        }
+    }
+
+    /** 填空/多选的确认（多选勾满会自动判，这里只是兜底）。 */
+    fun quizSubmit(response: String? = null) {
+        val s = activeSession() ?: return
+        val q = s.current ?: return
+        if (s.finished || s.currentAnswer != null) return
+        if (q.type == QuizType.ESSAY) return
+        val resp = (response ?: if (q.type == QuizType.MULTIPLE) s.selected else "").trim()
+        if (resp.isBlank()) {
+            toast("先作答")
+            return
+        }
+        recordAnswer(s, resp, q.check(resp))
+    }
+
+    /** 简答题：先看参考答案，再自己评「记住 / 没记住」。 */
+    fun quizReveal() {
+        val s = activeSession() ?: return
+        val q = s.current ?: return
+        if ((q.type != QuizType.ESSAY && q.type != QuizType.FILL) || s.currentAnswer != null || s.revealedNow) return
+        putSession(s.copy(revealed = s.revealed + s.index, updatedAt = System.currentTimeMillis()))
+    }
+
+    fun quizSelfGrade(ok: Boolean) {
+        val s = activeSession() ?: return
+        val q = s.current ?: return
+        if ((q.type != QuizType.ESSAY && q.type != QuizType.FILL) || !s.revealedNow || s.currentAnswer != null) return
+        recordAnswer(s, if (ok) "记住" else "没记住", ok)
+    }
+
+    /** 往后翻一题；没答的题也能翻过去。最后一题往后：没答完的跳回第一道没答的，全答完才结束。 */
+    fun quizNext() {
+        val s = activeSession() ?: return
+        if (s.finished) return
+        val now = System.currentTimeMillis()
+        if (s.index + 1 < s.total) {
+            putSession(s.copy(index = s.index + 1, selected = "", autoNext = false, updatedAt = now))
+        } else {
+            val missing = s.answers.indexOfFirst { it == null }
+            if (missing >= 0) {
+                putSession(s.copy(index = missing, selected = "", autoNext = false, updatedAt = now))
+            } else {
+                putSession(s.copy(finished = true, autoNext = false, updatedAt = now))
+            }
+        }
+    }
+
+    fun quizPrev() {
+        val s = activeSession() ?: return
+        if (s.finished || s.index <= 0) return
+        putSession(s.copy(index = s.index - 1, selected = "", autoNext = false, updatedAt = System.currentTimeMillis()))
+    }
+
+    /** 目录里点某一题直接跳过去；答过的题保留状态，只读回看。速读里点题会切回单步。 */
+    fun quizJump(index: Int) {
+        val s = activeSession() ?: return
+        if (s.finished || index !in 0 until s.total) return
+        putSession(
+            s.copy(
+                index = index,
+                selected = "",
+                quickRead = false,
+                autoNext = false,
+                updatedAt = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    /** 单步 / 速读切换：速读把整份题连着排下来，只看不答。 */
+    fun quizToggleQuickRead() {
+        val s = activeSession() ?: return
+        if (s.finished) return
+        putSession(
+            s.copy(
+                quickRead = !s.quickRead,
+                autoNext = false,
+                selected = "",
+                updatedAt = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    fun quizRestart() {
+        val s = activeSession() ?: return
+        putSession(
+            s.copy(
+                index = 0,
+                answers = List(s.total) { null },
+                selected = "",
+                revealed = emptySet(),
+                quickRead = false,
+                autoNext = false,
+                finished = false,
+                updatedAt = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    /** 一轮做完后只重刷刚才错的那几道。 */
+    fun quizRetryWrong() {
+        val s = activeSession() ?: return
+        val wrongIdx = s.questions.indices.filter { s.answerAt(it)?.correct == false }
+        if (wrongIdx.isEmpty()) {
+            toast("这一轮没有错题")
+            return
+        }
+        val wrong = wrongIdx.map { s.questions[it] }
+        val now = System.currentTimeMillis()
+        val next = QuizSession(
+            key = "${s.key}::wrong::$now",
+            title = "${s.title} · 错题",
+            source = s.source,
+            questions = wrong,
+            origins = wrongIdx.map { s.origins.getOrNull(it).orEmpty() },
+            answers = List(wrong.size) { null },
+            updatedAt = now,
+        )
+        state = state.copy(
+            quizSessions = state.quizSessions.filterNot { it.key == s.key || it.finished } + next,
+            activeQuizKey = next.key,
+        )
+    }
+
+    // ---------------------------------------------------------------- 错题本
+
+    /** 把错题本里的题拉出来刷一轮。错题本变了就按新的题重开一轮。 */
+    fun startWrongBook() {
+        val entries = state.wrongBook.ordered
+        if (entries.isEmpty()) {
+            toast("错题本是空的")
+            return
+        }
+        startWrongSubset(entries, "错题本", source = "wrongbook")
+    }
+
+    /** 只刷某个题库 / 某个分组下的错题。 */
+    fun startWrongFor(uris: List<String>, title: String) {
+        val wanted = uris.toSet()
+        val entries = state.wrongBook.ordered.filter { it.origin in wanted }
+        if (entries.isEmpty()) {
+            toast("这部分没有错题")
+            return
+        }
+        val key = "${uris.joinToString("|").hashCode()}"
+        startWrongSubset(entries, "${title.ifBlank { "题库" }} · 错题", source = "wrongset::$key")
+    }
+
+    private fun startWrongSubset(entries: List<WrongEntry>, title: String, source: String) {
+        val questions = entries.map { it.question }
+        val key = "$source::$title::${entries.joinToString(",") { it.key }.hashCode()}"
+        val existing = state.quizSessions.firstOrNull { it.key == key && !it.finished }
+        if (existing != null) {
+            state = state.copy(screen = Screen.QUIZ, libraryTab = 1, activeQuizKey = key)
+            return
+        }
+        val now = System.currentTimeMillis()
+        val session = QuizSession(
+            key = key,
+            title = title,
+            source = source,
+            questions = questions,
+            origins = entries.map { it.origin },
+            answers = List(questions.size) { null },
+            updatedAt = now,
+        )
+        // 错题练习同一时间只留一轮：错题本变了，旧的那轮按新题重开。
+        val sessions = state.quizSessions.filterNot { it.source.startsWith("wrongbook") || it.source.startsWith("wrongset") || it.finished } + session
+        state = state.copy(
+            screen = Screen.QUIZ,
+            libraryTab = 1,
+            activeQuizKey = key,
+            quizSessions = sessions,
+        )
+    }
+
+    fun removeWrong(key: String) {
+        val book = state.wrongBook.removeKey(key)
+        state = state.copy(wrongBook = book)
+        viewModelScope.launch { runCatching { store.saveWrongBook(book) } }
+    }
+
+    fun clearWrongBook() {
+        val book = state.wrongBook.clear()
+        state = state.copy(
+            wrongBook = book,
+            quizSessions = state.quizSessions.filterNot { (it.source.startsWith("wrongbook") || it.source.startsWith("wrongset")) && !it.finished },
+        )
+        viewModelScope.launch { runCatching { store.saveWrongBook(book) } }
+        toast("错题本已清空")
+    }
+
+    /** 从刷题页返回：做完的直接收掉，没做完的挂起，回到题库时以进度卡片置顶。 */
+    fun quizBack() {
+        val s = activeSession()
+        val keep = if (s == null || s.finished) state.quizSessions.filterNot { it.key == state.activeQuizKey } else state.quizSessions
+        state = state.copy(screen = Screen.LIBRARY, libraryTab = 1, activeQuizKey = "", quizSessions = keep)
+    }
+
+    fun quizClose() {
+        state = state.copy(
+            screen = Screen.LIBRARY,
+            libraryTab = 1,
+            activeQuizKey = "",
+            quizSessions = state.quizSessions.filterNot { it.key == state.activeQuizKey },
+        )
+    }
+
+    fun quizContinue(key: String) {
+        if (state.quizSessions.none { it.key == key && !it.finished }) return
+        state = state.copy(screen = Screen.QUIZ, libraryTab = 1, activeQuizKey = key)
+    }
+
+    fun quizDiscard(key: String) {
+        state = state.copy(
+            quizSessions = state.quizSessions.filterNot { it.key == key },
+            activeQuizKey = if (state.activeQuizKey == key) "" else state.activeQuizKey,
+        )
+    }
+
+    fun quizDiscard() {
+        val key = state.activeQuizKey
+        if (key.isNotBlank()) quizDiscard(key)
     }
 
     // ---------------------------------------------------------------- 一课的生命周期
