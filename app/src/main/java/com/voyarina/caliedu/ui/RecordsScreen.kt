@@ -179,22 +179,6 @@ fun RecordsScreen(
             .padding(horizontal = 22.dp)
     ) {
         Spacer(Modifier.height(14.dp))
-        QuestionComposer(
-            modifier = if (composerFocused) {
-                Modifier.weight(1f).fillMaxWidth()
-            } else {
-                Modifier.fillMaxWidth().height(skin.ui(112f))
-            },
-            input = input,
-            onInput = onInput,
-            onStart = onStartTrack,
-            onFile = onFile,
-            focused = composerFocused,
-            onFocusChange = { composerFocused = it },
-        )
-        if (!composerFocused) {
-        Column(Modifier.weight(1f)) {
-        Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("记录", fontSize = skin.fs(20f), fontWeight = FontWeight.Bold, color = skin.text)
             Spacer(Modifier.weight(1f))
@@ -234,7 +218,22 @@ fun RecordsScreen(
                 }
             }
         }
-
+        Spacer(Modifier.height(12.dp))
+        QuestionComposer(
+            modifier = if (composerFocused) {
+                Modifier.weight(1f).fillMaxWidth()
+            } else {
+                Modifier.fillMaxWidth().height(skin.ui(112f))
+            },
+            input = input,
+            onInput = onInput,
+            onStart = onStartTrack,
+            onFile = onFile,
+            focused = composerFocused,
+            onFocusChange = { composerFocused = it },
+        )
+        if (!composerFocused) {
+        Column(Modifier.weight(1f)) {
         if (searching) {
             Spacer(Modifier.height(10.dp))
             SearchField(

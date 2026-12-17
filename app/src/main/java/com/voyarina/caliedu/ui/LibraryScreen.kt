@@ -123,6 +123,9 @@ fun LibraryScreen(
     docs: List<LessonRecord>,
     busy: Boolean,
     libraryTab: Int,
+    showSwitcher: Boolean,
+    sectionsOpen: Map<String, Boolean>,
+    onToggleSection: (String, Boolean) -> Unit,
     onTab: (Int) -> Unit,
     onImport: (Uri) -> Unit,
     onAddFiles: (List<Uri>) -> Unit,
@@ -139,16 +142,11 @@ fun LibraryScreen(
     quizBusy: Boolean,
     quizSessions: List<QuizSession>,
     wrongBook: WrongBook,
-    onStartWrong: () -> Unit,
-    onRemoveWrong: (String) -> Unit,
-    onClearWrong: () -> Unit,
     onQuizAddFolder: (Uri) -> Unit,
     onQuizRescan: () -> Unit,
     onQuizRemoveFolder: (String) -> Unit,
     onQuizStartFile: (QuizFile) -> Unit,
     onQuizStartGroup: (List<QuizFile>, String) -> Unit,
-    onQuizContinue: (String) -> Unit,
-    onQuizDiscard: (String) -> Unit,
     onStartWrongFor: (List<String>, String) -> Unit,
 ) {
     val skin = LocalSkin.current
@@ -161,7 +159,6 @@ fun LibraryScreen(
     var folderRemoveAsk by remember { mutableStateOf<LibraryFolder?>(null) }
     var quizFolderRemoveAsk by remember { mutableStateOf<QuizFolder?>(null) }
     var guideOpen by remember { mutableStateOf(false) }
-    var wrongOpen by remember { mutableStateOf(false) }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) onImport(uri)
@@ -180,16 +177,6 @@ fun LibraryScreen(
         Triple(built.sections, built.pinned, built.loose)
     }
     val openSessions = remember(quizSessions) { quizSessions.filter { !it.finished }.sortedByDescending { it.updatedAt } }
-    val pagerState = rememberPagerState(initialPage = libraryTab, pageCount = { 2 })
-    // 点分段控件 → 翻到对应页；手指滑完 → 把选中的分支写回状态。
-    LaunchedEffect(pagerState, libraryTab) {
-        if (pagerState.currentPage != libraryTab) {
-            runCatching { pagerState.animateScrollToPage(libraryTab) }
-        }
-        snapshotFlow { pagerState.settledPage }.collect { page ->
-            if (page != libraryTab) onTab(page)
-        }
-    }
     val quizRootPath = remember { runCatching { Vault.root(context).absolutePath }.getOrDefault("") }
 
     Column(
@@ -243,30 +230,26 @@ fun LibraryScreen(
             TopIconAction(Icons.Rounded.FolderOpen, "文件放哪里", enabled = true) { guideOpen = true }
         }
         Spacer(Modifier.height(10.dp))
-        val pagerFraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-            .coerceIn(0f, 1f)
-        SegmentedRow(
-            options = listOf("阅读", "答题"),
-            selected = libraryTab,
-            fraction = pagerFraction,
-            onSelect = onTab,
-        )
-        Spacer(Modifier.height(8.dp))
+        if (showSwitcher) {
+            SegmentedRow(
+                options = listOf("阅读", "答题"),
+                selected = libraryTab,
+                onSelect = onTab,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
         }
 
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            beyondViewportPageCount = 1,
-            pageSpacing = 0.dp,
-        ) { page ->
-            if (page == 0) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp)) {
+            if (libraryTab == 0) {
                 ReadingTab(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp),
+                    modifier = Modifier.fillMaxSize(),
                     sections = sections,
                     pinned = pinned,
                     loose = loose,
                     busy = busy,
+                    sectionsOpen = sectionsOpen,
+                    onToggleSection = onToggleSection,
                     onGuide = { guideOpen = true },
                     onRemoveFolder = { folderRemoveAsk = it },
                     onClick = { entry ->
@@ -280,33 +263,21 @@ fun LibraryScreen(
                 )
             } else {
                 QuizTab(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp),
+                    modifier = Modifier.fillMaxSize(),
                     library = quizLibrary,
                     busy = quizBusy,
                     sessions = openSessions,
                     wrongBook = wrongBook,
+                    sectionsOpen = sectionsOpen,
+                    onToggleSection = onToggleSection,
                     onGuide = { guideOpen = true },
-                    onStartWrong = onStartWrong,
                     onStartWrongFor = onStartWrongFor,
-                    onOpenWrong = { wrongOpen = true },
                     onRemoveFolder = { quizFolderRemoveAsk = it },
-                    onContinue = onQuizContinue,
-                    onDiscard = onQuizDiscard,
                     onStartFile = onQuizStartFile,
                     onStartGroup = onQuizStartGroup,
                 )
             }
         }
-    }
-
-    if (wrongOpen) {
-        WrongBookSheet(
-            book = wrongBook,
-            onStart = onStartWrong,
-            onRemove = onRemoveWrong,
-            onClear = onClearWrong,
-            onDismiss = { wrongOpen = false },
-        )
     }
 
     sheetFor?.let { entry ->
@@ -506,14 +477,14 @@ private fun ReadingTab(
     pinned: List<Entry>,
     loose: List<Entry>,
     busy: Boolean,
+    sectionsOpen: Map<String, Boolean>,
+    onToggleSection: (String, Boolean) -> Unit,
     onGuide: () -> Unit,
     onRemoveFolder: (LibraryFolder) -> Unit,
     onClick: (Entry) -> Unit,
     onMore: (Entry) -> Unit,
 ) {
     val skin = LocalSkin.current
-    // 文件夹默认收起：目录栏点开才展开，省得一进来就被整本讲义刷屏。
-    val expanded = remember { mutableStateMapOf<String, Boolean>() }
     Column(modifier) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (pinned.isNotEmpty()) {
@@ -529,14 +500,15 @@ private fun ReadingTab(
             }
             sections.forEach { section ->
                 val folderKey = section.folder.treeUri.ifBlank { section.folder.folderName }
-                val open = expanded[folderKey] == true
+                // 有内容的默认展开；手动折叠过的按记下来的状态来。
+                val open = sectionsOpen["read:$folderKey"] ?: section.entries.isNotEmpty()
                 item(key = "folder-$folderKey") {
                     FolderHeader(
                         folder = section.folder,
                         count = section.total,
                         busy = busy && section.folder.vault,
                         open = open,
-                        onToggle = { expanded[folderKey] = !open },
+                        onToggle = { onToggleSection("read:$folderKey", !open) },
                         onOpenGuide = onGuide,
                         onRemove = if (section.folder.vault) null else ({ onRemoveFolder(section.folder) }),
                     )
@@ -726,13 +698,11 @@ private fun QuizTab(
     busy: Boolean,
     sessions: List<QuizSession>,
     wrongBook: WrongBook,
+    sectionsOpen: Map<String, Boolean>,
+    onToggleSection: (String, Boolean) -> Unit,
     onGuide: () -> Unit,
-    onStartWrong: () -> Unit,
     onStartWrongFor: (List<String>, String) -> Unit,
-    onOpenWrong: () -> Unit,
     onRemoveFolder: (QuizFolder) -> Unit,
-    onContinue: (String) -> Unit,
-    onDiscard: (String) -> Unit,
     onStartFile: (QuizFile) -> Unit,
     onStartGroup: (List<QuizFile>, String) -> Unit,
 ) {
@@ -747,33 +717,21 @@ private fun QuizTab(
         }
     }
     val active = remember(sessions) { sessions.filter { !it.finished } }
-    // 和阅读一致：文件夹默认收起，点目录栏展开；展开后子分组可再单独折叠。
-    val folderOpen = remember { mutableStateMapOf<String, Boolean>() }
-    val groupOpen = remember { mutableStateMapOf<String, Boolean>() }
     Column(modifier) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (wrongBook.total > 0) {
-                item(key = "quiz-wrongbook") {
-                    WrongBookCard(
-                        book = wrongBook,
-                        active = active.firstOrNull { it.source == "wrongbook" },
-                        onStart = onStartWrong,
-                        onManage = onOpenWrong,
-                    )
-                }
-            }
             if (folders.isEmpty() && !busy) {
                 item { EmptyVaultHint("答题/ 里还没有 CSV 题库", "点这里看文件放哪里", onGuide) }
             }
             folders.forEach { folder ->
                 val folderKey = folder.treeUri.ifBlank { folder.folderName }
-                val open = folderOpen[folderKey] == true
+                // 有内容的默认展开；手动折叠过的按记下来的状态来。
+                val open = sectionsOpen["quiz:$folderKey"] ?: folder.files.isNotEmpty()
                 item(key = "qf-$folderKey") {
                     QuizFolderHeader(
                         folder = folder,
                         busy = busy && folder.vault,
                         open = open,
-                        onToggle = { folderOpen[folderKey] = !open },
+                        onToggle = { onToggleSection("quiz:$folderKey", !open) },
                         onGuide = onGuide,
                         onRemove = if (folder.vault) null else ({ onRemoveFolder(folder) }),
                     )
@@ -806,14 +764,14 @@ private fun QuizTab(
                             val groupActive = active.firstOrNull { it.key == "$title::${uris.joinToString("|")}" }
                             val groupWrong = wrongCountFor(wrongBook, uris)
                             val groupKey = "$folderKey|${group.dir}"
-                            val childrenOpen = groupOpen[groupKey] ?: true
+                            val childrenOpen = sectionsOpen["group:$groupKey"] ?: group.files.isNotEmpty()
                             item(key = "qg-$groupKey") {
                                 QuizGroupHeader(
                                     group = group,
                                     active = groupActive,
                                     wrong = groupWrong,
                                     open = childrenOpen,
-                                    onToggle = { groupOpen[groupKey] = !childrenOpen },
+                                    onToggle = { onToggleSection("group:$groupKey", !childrenOpen) },
                                     onStart = {
                                         val files = group.files.filter { it.error.isBlank() && it.total > 0 }
                                         onStartGroup(files, title)
@@ -850,248 +808,6 @@ private fun wrongCountFor(book: WrongBook, uris: Collection<String>): Int {
 private fun groupTitle(folder: QuizFolder, group: QuizGroup): String =
     if (group.dir.isBlank()) folder.folderName.substringBefore(" ·").ifBlank { "题库" }
     else group.dir.substringAfterLast('/')
-
-@Composable
-private fun WrongBookCard(
-    book: WrongBook,
-    active: QuizSession?,
-    onStart: () -> Unit,
-    onManage: () -> Unit,
-) {
-    val skin = LocalSkin.current
-    val shape = RoundedCornerShape(skin.radiusCard)
-    val ratio = if (active != null && active.total > 0) active.answered.toFloat() / active.total else 0f
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(if (active != null) skin.accentSoft else skin.surface, shape)
-            .border(
-                when {
-                    active != null -> 1.2.dp
-                    skin.borderWidth > 0.dp -> skin.borderWidth
-                    else -> 0.5.dp
-                },
-                if (active != null) skin.accent.copy(alpha = 0.55f) else skin.line,
-                shape,
-            )
-            .clip(shape)
-            .clickable(onClick = onManage)
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(skin.ui(28f))
-                    .background(skin.wrongSoft, RoundedCornerShape(7.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "${book.total}",
-                    fontSize = skin.fs(12f),
-                    fontWeight = FontWeight.Bold,
-                    color = skin.wrong,
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "错题本",
-                    fontSize = skin.bodySize,
-                    fontWeight = FontWeight.Medium,
-                    color = skin.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    buildString {
-                        append("${book.total} 题")
-                        if (book.sources > 0) append(" · 来自 ${book.sources} 份题库")
-                        if (active != null) append(" · 已答 ${active.answered} / ${active.total}")
-                        else append(" · 点开整理")
-                    },
-                    fontSize = skin.fs(11.5f),
-                    color = skin.sub,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(100.dp))
-                    .background(skin.accent)
-                    .clickable(onClick = onStart)
-                    .padding(horizontal = 13.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    if (active != null) "继续" else "刷错题",
-                    fontSize = skin.fs(12.5f),
-                    fontWeight = FontWeight.Medium,
-                    color = skin.onAccent,
-                    maxLines = 1,
-                )
-            }
-        }
-        if (active != null) {
-            Box(Modifier.fillMaxWidth().height(3.dp).background(skin.line.copy(alpha = 0.6f))) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(ratio.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .background(skin.accent)
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun WrongBookSheet(
-    book: WrongBook,
-    onStart: () -> Unit,
-    onRemove: (String) -> Unit,
-    onClear: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val skin = LocalSkin.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = skin.bg,
-        dragHandle = {
-            Box(Modifier.padding(vertical = 10.dp)) {
-                Box(
-                    Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .background(skin.line, CircleShape)
-                )
-            }
-        },
-    ) {
-        Column(
-            Modifier
-                .fillMaxHeight(0.86f)
-                .padding(horizontal = 20.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("错题本", fontSize = skin.stepTitleSize * 0.9f, fontWeight = FontWeight.Bold, color = skin.text)
-                Spacer(Modifier.width(8.dp))
-                Text("${book.total} 题", fontSize = skin.fs(11.5f), color = skin.sub)
-                Spacer(Modifier.weight(1f))
-                if (book.total > 0) {
-                    Text(
-                        "清空",
-                        fontSize = skin.fs(12.5f),
-                        color = skin.sub,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(100.dp))
-                            .clickable(onClick = onClear)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(100.dp))
-                            .background(skin.accent)
-                            .clickable {
-                                onStart()
-                                onDismiss()
-                            }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            "刷错题",
-                            fontSize = skin.fs(12.5f),
-                            fontWeight = FontWeight.Medium,
-                            color = skin.onAccent,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            if (book.total == 0) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("没有错题", fontSize = skin.smallSize, color = skin.sub)
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(book.ordered, key = { it.key }) { entry ->
-                        WrongBookRow(entry = entry, onRemove = { onRemove(entry.key) })
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WrongBookRow(entry: WrongEntry, onRemove: () -> Unit) {
-    val skin = LocalSkin.current
-    val q = entry.question
-    val shape = RoundedCornerShape(skin.radiusBlock)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
-            .padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = inlineMarkdown(q.stem, skin),
-                fontSize = skin.smallSize,
-                lineHeight = skin.fs(20f),
-                color = skin.text,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = buildString {
-                    append(q.type.label)
-                    if (q.type != com.voyarina.caliedu.core.QuizType.ESSAY) {
-                        append(" · 答案 ").append(answerText(q))
-                    }
-                    if (entry.from.isNotBlank()) append(" · ").append(entry.from)
-                    if (entry.wrongCount > 1) append(" · 错 ").append(entry.wrongCount).append(" 次")
-                },
-                fontSize = skin.fs(10.5f),
-                color = skin.sub,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Box(
-            Modifier
-                .size(skin.ui(32f))
-                .clip(CircleShape)
-                .clickable(onClick = onRemove),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                Icons.Rounded.DeleteOutline,
-                contentDescription = "移出错题本",
-                tint = skin.sub,
-                modifier = Modifier.size(skin.ui(17f)),
-            )
-        }
-    }
-}
 
 @Composable
 private fun QuizFolderHeader(

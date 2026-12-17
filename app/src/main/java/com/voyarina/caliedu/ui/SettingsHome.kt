@@ -76,8 +76,7 @@ fun SettingsHome(
     onReadingBar: (Boolean) -> Unit,
     onStats: (Boolean) -> Unit,
     onRecentRule: (String) -> Unit,
-    onDockMove: (String, Int) -> Unit,
-    onDockVisible: (String, Boolean) -> Unit,
+    onDock: () -> Unit,
 ) {
     val skin = LocalSkin.current
     // 版本号从安装包读，不认 BuildConfig：包名改过一次，编译期常量会跟着变。
@@ -129,21 +128,13 @@ fun SettingsHome(
                 onToggle = onStats,
             )
             Spacer(Modifier.height(20.dp))
-            Group("Dock 栏")
-            val order = DockItem.normalize(state.dockOrder)
-            order.forEachIndexed { index, key ->
-                val item = DockItem.of(key) ?: return@forEachIndexed
-                DockRow(
-                    item = item,
-                    visible = key !in state.dockHidden,
-                    canUp = index > 0,
-                    canDown = index < order.lastIndex,
-                    onUp = { onDockMove(key, -1) },
-                    onDown = { onDockMove(key, 1) },
-                    onVisible = { onDockVisible(key, it) },
-                )
-                if (index != order.lastIndex) Spacer(Modifier.height(8.dp))
-            }
+            Group("导航")
+            SettingRow(
+                icon = Icons.Rounded.Settings,
+                title = "Dock 栏",
+                trailing = "${DockItem.entries.size - state.dockHidden.size} 项",
+                onClick = onDock,
+            )
 
             Spacer(Modifier.height(20.dp))
             Group("模型")
@@ -265,70 +256,6 @@ private fun ToggleRow(
                 uncheckedThumbColor = skin.sub,
                 uncheckedTrackColor = skin.codeBg,
             ),
-        )
-    }
-}
-
-@Composable
-private fun DockRow(
-    item: DockItem,
-    visible: Boolean,
-    canUp: Boolean,
-    canDown: Boolean,
-    onUp: () -> Unit,
-    onDown: () -> Unit,
-    onVisible: (Boolean) -> Unit,
-) {
-    val skin = LocalSkin.current
-    val shape = RoundedCornerShape(skin.radiusCard)
-    val icon = when (item) {
-        DockItem.RECORDS -> Icons.Rounded.AutoStories
-        DockItem.READING -> Icons.AutoMirrored.Rounded.MenuBook
-        DockItem.QUIZ -> Icons.Rounded.CheckCircle
-        DockItem.SETTINGS -> Icons.Rounded.Settings
-    }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
-            .padding(start = 15.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = if (visible) skin.accent else skin.sub, modifier = Modifier.size(19.dp))
-        Spacer(Modifier.width(13.dp))
-        Text(item.label, fontSize = skin.bodySize, color = if (visible) skin.text else skin.sub, modifier = Modifier.weight(1f))
-        DockArrow(Icons.Rounded.KeyboardArrowUp, "上移", canUp, onUp)
-        DockArrow(Icons.Rounded.KeyboardArrowDown, "下移", canDown, onDown)
-        Spacer(Modifier.width(4.dp))
-        Switch(
-            checked = visible,
-            onCheckedChange = onVisible,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = skin.onAccent,
-                checkedTrackColor = skin.accent,
-                uncheckedThumbColor = skin.sub,
-                uncheckedTrackColor = skin.codeBg,
-            ),
-        )
-    }
-}
-
-@Composable
-private fun DockArrow(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    val skin = LocalSkin.current
-    Box(
-        Modifier
-            .size(32.dp)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = if (enabled) skin.sub else skin.line,
-            modifier = Modifier.size(19.dp),
         )
     }
 }

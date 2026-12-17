@@ -80,7 +80,7 @@ import kotlin.math.roundToInt
 import java.io.File
 import java.util.UUID
 
-enum class Screen { RECORDS, SETTINGS, STYLE, MODEL, TERMINAL, LIBRARY, QUIZ, LESSON, PLAY, REVIEW }
+enum class Screen { RECORDS, SETTINGS, STYLE, MODEL, TERMINAL, DOCK, LIBRARY, QUIZ, LESSON, PLAY, REVIEW }
 
 /** 一轮刷题里某道题的作答记录。 */
 data class QuizRecord(val response: String, val correct: Boolean)
@@ -259,6 +259,8 @@ data class UiState(
     val textScale: Float = 1f,
     val library: PdfLibrary = PdfLibrary(),
     val libraryBusy: Boolean = false,
+    /** 阅读 / 答题里各分组的手动展开覆盖：没记录过的组「有内容就默认展开」。 */
+    val libSections: Map<String, Boolean> = emptyMap(),
     /** 资料页当前分支：0 阅读 / 1 答题。 */
     val libraryTab: Int = 0,
     val quizLibrary: QuizLibrary = QuizLibrary(),
@@ -499,6 +501,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         state = state.copy(recordsFilter = tag)
     }
 
+    /** 折叠 / 展开一个资料分组；状态留在 ViewModel 里，切到别的页面再回来不丢。 */
+    fun toggleLibSection(key: String, open: Boolean) {
+        if (key.isBlank()) return
+        state = state.copy(libSections = state.libSections + (key to open))
+    }
+
     // ---------------------------------------------------------------- Dock 栏
 
     /** 点 Dock 上的栏目：阅读 / 答题都落在资料页，区别只是当前分支。 */
@@ -615,7 +623,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             true
         }
 
-        Screen.STYLE, Screen.MODEL, Screen.TERMINAL -> {
+        Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.DOCK -> {
             state = state.copy(screen = Screen.SETTINGS)
             true
         }

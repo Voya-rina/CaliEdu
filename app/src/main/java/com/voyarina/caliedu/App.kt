@@ -17,17 +17,23 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,9 +49,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -55,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.drop
 import com.voyarina.caliedu.core.LessonDoc
 import com.voyarina.caliedu.core.Track
 import com.voyarina.caliedu.data.DockItem
@@ -67,6 +77,8 @@ import com.voyarina.caliedu.ui.LocalSkin
 import com.voyarina.caliedu.ui.ModelScreen
 import com.voyarina.caliedu.ui.PlayScreen
 import com.voyarina.caliedu.ui.QuizScreen
+import com.voyarina.caliedu.ui.DockBar
+import com.voyarina.caliedu.ui.DockScreen
 import com.voyarina.caliedu.ui.RecordsScreen
 import com.voyarina.caliedu.ui.RelayScreen
 import com.voyarina.caliedu.ui.ReviewScreen
@@ -103,21 +115,62 @@ fun CaliEduApp(
     }
     CaliTheme(state.style, dark, state.textScale) {
         val skin = LocalSkin.current
-        val docked = state.screen == Screen.RECORDS ||
+        val isRoot = state.screen == Screen.RECORDS ||
             state.screen == Screen.LIBRARY || state.screen == Screen.SETTINGS
+        val visibleDock = remember(state.dockOrder, state.dockHidden) {
+            DockItem.normalize(state.dockOrder)
+                .mapNotNull { DockItem.of(it) }
+                .filterNot { it.key in state.dockHidden }
+                .ifEmpty { DockItem.entries }
+        }
+        fun dockKeyOf(screen: Screen, libraryTab: Int): String = when (screen) {
+            Screen.RECORDS -> DockItem.RECORDS.key
+            Screen.LIBRARY -> if (libraryTab == 1) DockItem.QUIZ.key else DockItem.READING.key
+            Screen.SETTINGS -> DockItem.SETTINGS.key
+            else -> ""
+        }
+        val currentDockKey = dockKeyOf(state.screen, state.libraryTab)
+        val dockIndex = visibleDock.indexOfFirst { it.key == currentDockKey }.coerceAtLeast(0)
+        val pagerState = rememberPagerState(
+            initialPage = dockIndex,
+            pageCount = { visibleDock.size.coerceAtLeast(1) },
+        )
+        val bothLibraryVisible = "reading" !in state.dockHidden && "quiz" !in state.dockHidden
         val relay = state.relay
 
         // 加载浮层盖着的时候，返回键先当作「取消」——否则会直接把 App 退掉，
         // 下次进来还留着上一次的「正在读题」。
-        val atRoot = state.screen == Screen.RECORDS || state.screen == Screen.LIBRARY || state.screen == Screen.SETTINGS
         BackHandler(
-            enabled = !atRoot || relay != null || state.loading != null
+            enabled = !isRoot || relay != null || state.loading != null
         ) {
             when {
                 relay != null -> vm.relayCancel()
                 // 停在根页等模型时，返回先当「取消」；课里按返回就是退出这节课。
                 state.loading != null && state.screen == Screen.RECORDS -> vm.cancel()
                 else -> vm.back()
+            }
+        }
+
+        // 状态（点 dock / 设置里返回 / 隐藏当前页）→ 分页跟着滚过去。
+        LaunchedEffect(isRoot, dockIndex, visibleDock) {
+            if (!isRoot) return@LaunchedEffect
+            // 当前栏目被隐藏了（比如在 Dock 设置里关掉「设置」后退回来）：落到第一个还显示的栏目。
+            val liveKey = dockKeyOf(state.screen, state.libraryTab)
+            if (visibleDock.none { it.key == liveKey }) {
+                vm.openDock(visibleDock.first())
+                return@LaunchedEffect
+            }
+            if (pagerState.currentPage != dockIndex) {
+                runCatching { pagerState.animateScrollToPage(dockIndex) }
+            }
+        }
+        // 手指滑完 → 把落到的栏目写回状态；初始值丢掉，别把刚恢复的旧页当成用户选择。
+        LaunchedEffect(isRoot, visibleDock) {
+            if (!isRoot) return@LaunchedEffect
+            snapshotFlow { pagerState.settledPage }.drop(1).collect { page ->
+                val item = visibleDock.getOrNull(page) ?: return@collect
+                val live = vm.state
+                if (dockKeyOf(live.screen, live.libraryTab) != item.key) vm.openDock(item)
             }
         }
 
@@ -128,199 +181,148 @@ fun CaliEduApp(
                 .windowInsetsPadding(WindowInsets.systemBars)
         ) {
             Box(Modifier.weight(1f)) {
-                // 进二级页从右侧推进来，回退还出去；同级之间只淡入淡出。
-                AnimatedContent(
-                    targetState = state.screen,
-                    transitionSpec = {
-                        val back = depthOf(initialState) > depthOf(targetState)
-                        val forward = depthOf(targetState) > depthOf(initialState)
-                        when {
-                            forward -> (slideInHorizontally(tween(280)) { it / 5 } + fadeIn(tween(200)))
-                                .togetherWith(slideOutHorizontally(tween(280)) { -it / 10 } + fadeOut(tween(140)))
+                if (isRoot) {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                        beyondViewportPageCount = 1,
+                        pageSpacing = 0.dp,
+                    ) { page ->
+                        val item = visibleDock.getOrNull(page) ?: DockItem.RECORDS
+                        RootPage(item = item, state = state, vm = vm, bothLibrary = bothLibraryVisible)
+                    }
+                } else {
+                    // 二级页从右侧推进来，回退还出去；同级之间只淡入淡出。
+                    AnimatedContent(
+                        targetState = state.screen,
+                        transitionSpec = {
+                            val back = depthOf(initialState) > depthOf(targetState)
+                            val forward = depthOf(targetState) > depthOf(initialState)
+                            when {
+                                forward -> (slideInHorizontally(tween(280)) { it / 5 } + fadeIn(tween(200)))
+                                    .togetherWith(slideOutHorizontally(tween(280)) { -it / 10 } + fadeOut(tween(140)))
 
-                            back -> (slideInHorizontally(tween(280)) { -it / 10 } + fadeIn(tween(200)))
-                                .togetherWith(slideOutHorizontally(tween(280)) { it / 5 } + fadeOut(tween(140)))
+                                back -> (slideInHorizontally(tween(280)) { -it / 10 } + fadeIn(tween(200)))
+                                    .togetherWith(slideOutHorizontally(tween(280)) { it / 5 } + fadeOut(tween(140)))
 
-                            else -> fadeIn(tween(180)).togetherWith(fadeOut(tween(120)))
-                        }
-                    },
-                    label = "screen",
-                ) { screen ->
-                    when (screen) {
-                        Screen.RECORDS -> RecordsScreen(
-                            // 讲义归资料页：记录是做题的地方，混着几十节只读内容会让统计和筛选失真。
-                            // remember 挡住重复计算：state.records 引用一变这里就重算，下游 6 个 remember 都盯着它。
-                            records = remember(state.records) { state.records.filterNot { it.isDoc } },
-                            input = vm.input,
-                            onInput = vm::onInput,
-                            onStartTrack = vm::start,
-                            onFile = vm::importFile,
-                            tab = state.recordsTab,
-                            filter = state.recordsFilter,
-                            showStats = state.statsStrip,
-                            onTab = vm::setRecordsTab,
-                            onFilter = vm::setRecordsFilter,
-                            onOpen = vm::openRecord,
-                            onOpenMistake = vm::openAt,
-                            onDelete = vm::deleteRecord,
-                            onDeleteMistake = vm::deleteMistake,
-                            onClearMistakes = vm::clearMistakes,
-                            onRecategorize = vm::setCategory,
-                            onReview = vm::startReview,
-                            onSample = vm::startSample,
-                            onDocSample = vm::startDocSample,
-                            onClear = vm::clearRecords,
-                        )
+                                else -> fadeIn(tween(180)).togetherWith(fadeOut(tween(120)))
+                            }
+                        },
+                        label = "screen",
+                    ) { screen ->
+                        when (screen) {
+                            Screen.DOCK -> DockScreen(
+                                order = state.dockOrder,
+                                hidden = state.dockHidden,
+                                onMove = vm::moveDock,
+                                onVisible = vm::setDockVisible,
+                                onBack = { vm.back() },
+                            )
 
-                        Screen.SETTINGS -> SettingsHome(
-                            state = state,
-                            onStyle = { vm.go(Screen.STYLE) },
-                            onModel = { vm.go(Screen.MODEL) },
-                            onScale = vm::setTextScale,
-                            onScaleCommit = vm::commitTextScale,
-                            onReadingBar = vm::setReadingBar,
-                            onStats = vm::setStatsStrip,
-                            onRecentRule = vm::setRecentRule,
-                            onDockMove = vm::moveDock,
-                            onDockVisible = vm::setDockVisible,
-                            onTerminal = { vm.go(Screen.TERMINAL) },
-                        )
+                            Screen.STYLE -> StyleScreen(
+                                style = state.style,
+                                dark = dark,
+                                themeMode = state.themeMode,
+                                onPick = vm::setStyle,
+                                onTheme = vm::setTheme,
+                                onBack = { vm.back() },
+                            )
 
-                        Screen.STYLE -> StyleScreen(
-                            style = state.style,
-                            dark = dark,
-                            themeMode = state.themeMode,
-                            onPick = vm::setStyle,
-                            onTheme = vm::setTheme,
-                            onBack = { vm.back() },
-                        )
+                            Screen.MODEL -> ModelScreen(
+                                settings = state.settings,
+                                usage = state.usage,
+                                onSave = vm::updateSettings,
+                                onBack = { vm.back() },
+                            )
 
-                        Screen.MODEL -> ModelScreen(
-                            settings = state.settings,
-                            usage = state.usage,
-                            onSave = vm::updateSettings,
-                            onBack = { vm.back() },
-                        )
+                            Screen.TERMINAL -> TerminalScreen(onBack = { vm.back() })
 
-                        Screen.TERMINAL -> TerminalScreen(onBack = { vm.back() })
+                            Screen.QUIZ -> QuizScreen(
+                                session = state.quiz,
+                                onSelect = vm::quizSelect,
+                                onSubmit = vm::quizSubmit,
+                                onReveal = vm::quizReveal,
+                                onSelfGrade = vm::quizSelfGrade,
+                                onNext = vm::quizNext,
+                                onPrev = vm::quizPrev,
+                                onJump = vm::quizJump,
+                                onToggleQuickRead = vm::quizToggleQuickRead,
+                                onBack = vm::quizBack,
+                                onRestart = vm::quizRestart,
+                                onRetryWrong = vm::quizRetryWrong,
+                                onClose = vm::quizClose,
+                            )
 
-                        Screen.LIBRARY -> LibraryScreen(
-                            library = state.library,
-                            docs = remember(state.records) { state.records.filter { it.isDoc }.sortedByDescending { it.updatedAt } },
-                            busy = state.libraryBusy,
-                            libraryTab = state.libraryTab,
-                            onTab = vm::setLibraryTab,
-                            onImport = vm::importFolder,
-                            onAddFiles = vm::addFiles,
-                            onRescan = vm::rescanFolder,
-                            onRemoveFolder = vm::removeFolder,
-                            onUse = { item, start, pages -> vm.useFile(item, start, pages) },
-                            onDoc = vm::openAsDoc,
-                            onQuiz = vm::quizFromDoc,
-                            onOpenDoc = vm::openRecord,
-                            onDeleteDoc = { vm.deleteRecord(it.id) },
-                            onRemove = vm::removeFile,
-                            onToast = vm::toast,
-                            quizLibrary = state.quizLibrary,
-                            quizBusy = state.quizBusy,
-                            quizSessions = state.quizSessions,
-                            wrongBook = state.wrongBook,
-                            onStartWrong = vm::startWrongBook,
-                            onRemoveWrong = vm::removeWrong,
-                            onClearWrong = vm::clearWrongBook,
-                            onQuizAddFolder = vm::importQuizFolder,
-                            onQuizRescan = vm::rescanQuiz,
-                            onQuizRemoveFolder = vm::removeQuizFolder,
-                            onQuizStartFile = vm::startQuizFile,
-                            onQuizStartGroup = vm::startQuizGroup,
-                            onQuizContinue = { key -> vm.quizContinue(key) },
-                            onQuizDiscard = { key -> vm.quizDiscard(key) },
-                            onStartWrongFor = { uris, title -> vm.startWrongFor(uris, title) },
-                        )
+                            Screen.LESSON -> LessonScreen(
+                                state = state,
+                                draft = vm.draft,
+                                askInput = vm.askInput,
+                                askPartial = vm.askPartial,
+                                onBack = { vm.back() },
+                                onSubmit = vm::submit,
+                                onDraft = vm::onDraft,
+                                onHint = vm::askHint,
+                                onNext = vm::next,
+                                onPrev = vm::prev,
+                                onSimilar = vm::practiseSimilar,
+                                onReview = vm::reviewSteps,
+                                onEndReview = vm::endReview,
+                                onToggleReading = vm::toggleReading,
+                                onRetry = { vm.loadStep(state.progress.idx) },
+                                onJump = vm::loadStep,
+                                onAskOpen = vm::openAsk,
+                                onAskClose = vm::closeAsk,
+                                onAskInput = vm::onAskInput,
+                                onAskSend = vm::sendAsk,
+                                onScale = vm::setTextScale,
+                                onScaleCommit = vm::commitTextScale,
+                                onReadAt = vm::noteReadingAt,
+                                onRecategorize = { major -> vm.setCategory(state.recordId, major) },
+                                onSectionMark = vm::setSectionMark,
+                                onGenerate = vm::ensureStep,
+                                onFocusStep = { index ->
+                                    vm.toggleReading()
+                                    vm.loadStep(index)
+                                },
+                                onExport = { kind ->
+                                    when (kind) {
+                                        ExportKind.PLAY -> vm.openPlay()
+                                        ExportKind.COPY -> {
+                                            val plan = state.plan
+                                            if (plan != null) {
+                                                copyToClipboard(context, LessonDoc.markdown(plan, state.contents))
+                                                vm.toast("全文已复制")
+                                            }
+                                        }
 
-                        Screen.QUIZ -> QuizScreen(
-                            session = state.quiz,
-                            onSelect = vm::quizSelect,
-                            onSubmit = vm::quizSubmit,
-                            onReveal = vm::quizReveal,
-                            onSelfGrade = vm::quizSelfGrade,
-                            onNext = vm::quizNext,
-                            onPrev = vm::quizPrev,
-                            onJump = vm::quizJump,
-                            onToggleQuickRead = vm::quizToggleQuickRead,
-                            onBack = vm::quizBack,
-                            onRestart = vm::quizRestart,
-                            onRetryWrong = vm::quizRetryWrong,
-                            onClose = vm::quizClose,
-                        )
+                                        ExportKind.MARKDOWN -> vm.exportMarkdown()?.let {
+                                            runCatching { Exporter.share(context, it, "text/markdown") }
+                                                .onFailure { e -> vm.toast("导出失败：${e.message}") }
+                                        }
 
-                        Screen.LESSON -> LessonScreen(
-                            state = state,
-                            draft = vm.draft,
-                            askInput = vm.askInput,
-                            askPartial = vm.askPartial,
-                            onBack = { vm.back() },
-                            onSubmit = vm::submit,
-                            onDraft = vm::onDraft,
-                            onHint = vm::askHint,
-                            onNext = vm::next,
-                            onPrev = vm::prev,
-                            onSimilar = vm::practiseSimilar,
-                            onReview = vm::reviewSteps,
-                            onEndReview = vm::endReview,
-                            onToggleReading = vm::toggleReading,
-                            onRetry = { vm.loadStep(state.progress.idx) },
-                            onJump = vm::loadStep,
-                            onAskOpen = vm::openAsk,
-                            onAskClose = vm::closeAsk,
-                            onAskInput = vm::onAskInput,
-                            onAskSend = vm::sendAsk,
-                            onScale = vm::setTextScale,
-                            onScaleCommit = vm::commitTextScale,
-                            onReadAt = vm::noteReadingAt,
-                            onRecategorize = { major -> vm.setCategory(state.recordId, major) },
-                            onSectionMark = vm::setSectionMark,
-                            onGenerate = vm::ensureStep,
-                            onFocusStep = { index ->
-                                vm.toggleReading()
-                                vm.loadStep(index)
-                            },
-                            onExport = { kind ->
-                                when (kind) {
-                                    ExportKind.PLAY -> vm.openPlay()
-                                    ExportKind.COPY -> {
-                                        val plan = state.plan
-                                        if (plan != null) {
-                                            copyToClipboard(context, LessonDoc.markdown(plan, state.contents))
-                                            vm.toast("全文已复制")
+                                        ExportKind.PDF -> vm.exportHtml()?.let {
+                                            runCatching { Exporter.print(context, it) }
+                                                .onFailure { e -> vm.toast("打印失败：${e.message}") }
                                         }
                                     }
+                                },
+                            )
 
-                                    ExportKind.MARKDOWN -> vm.exportMarkdown()?.let {
-                                        runCatching { Exporter.share(context, it, "text/markdown") }
-                                            .onFailure { e -> vm.toast("导出失败：${e.message}") }
-                                    }
+                            Screen.REVIEW -> ReviewScreen(
+                                state = state,
+                                onReveal = vm::revealReview,
+                                onGrade = vm::gradeReview,
+                                onBack = { vm.back() },
+                            )
 
-                                    ExportKind.PDF -> vm.exportHtml()?.let {
-                                        runCatching { Exporter.print(context, it) }
-                                            .onFailure { e -> vm.toast("打印失败：${e.message}") }
-                                    }
-                                }
-                            },
-                        )
+                            Screen.PLAY -> PlayScreen(
+                                initial = state.playCode,
+                                title = state.plan?.steps?.getOrNull(state.progress.idx)?.title.orEmpty(),
+                                onBack = { vm.back() },
+                            )
 
-                        Screen.REVIEW -> ReviewScreen(
-                            state = state,
-                            onReveal = vm::revealReview,
-                            onGrade = vm::gradeReview,
-                            onBack = { vm.back() },
-                        )
-
-                        Screen.PLAY -> PlayScreen(
-                            initial = state.playCode,
-                            title = state.plan?.steps?.getOrNull(state.progress.idx)?.title.orEmpty(),
-                            onBack = { vm.back() },
-                        )
+                            Screen.RECORDS, Screen.LIBRARY, Screen.SETTINGS -> Unit
+                        }
                     }
                 }
 
@@ -333,12 +335,13 @@ fun CaliEduApp(
                 }
             }
 
-            if (docked) {
-                Dock(
-                    current = state.screen,
-                    libraryTab = state.libraryTab,
-                    order = state.dockOrder,
-                    hidden = state.dockHidden,
+            if (isRoot) {
+                val last = (visibleDock.size - 1).coerceAtLeast(1).toFloat()
+                val fraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .coerceIn(0f, last)
+                DockBar(
+                    items = visibleDock,
+                    fraction = fraction,
                     onSelect = vm::openDock,
                 )
             }
@@ -352,110 +355,97 @@ fun CaliEduApp(
     }
 }
 
+/** 根分页的一页：记录 / 资料-阅读 / 资料-答题 / 设置。 */
+@Composable
+private fun RootPage(
+    item: DockItem,
+    state: UiState,
+    vm: AppViewModel,
+    bothLibrary: Boolean,
+) {
+    when (item) {
+        DockItem.RECORDS -> RecordsScreen(
+            // 讲义归资料页：记录是做题的地方，混着几十节只读内容会让统计和筛选失真。
+            // remember 挡住重复计算：state.records 引用一变这里就重算，下游 6 个 remember 都盯着它。
+            records = remember(state.records) { state.records.filterNot { it.isDoc } },
+            input = vm.input,
+            onInput = vm::onInput,
+            onStartTrack = vm::start,
+            onFile = vm::importFile,
+            tab = state.recordsTab,
+            filter = state.recordsFilter,
+            showStats = state.statsStrip,
+            onTab = vm::setRecordsTab,
+            onFilter = vm::setRecordsFilter,
+            onOpen = vm::openRecord,
+            onOpenMistake = vm::openAt,
+            onDelete = vm::deleteRecord,
+            onDeleteMistake = vm::deleteMistake,
+            onClearMistakes = vm::clearMistakes,
+            onRecategorize = vm::setCategory,
+            onReview = vm::startReview,
+            onSample = vm::startSample,
+            onDocSample = vm::startDocSample,
+            onClear = vm::clearRecords,
+        )
+
+        DockItem.SETTINGS -> SettingsHome(
+            state = state,
+            onStyle = { vm.go(Screen.STYLE) },
+            onModel = { vm.go(Screen.MODEL) },
+            onScale = vm::setTextScale,
+            onScaleCommit = vm::commitTextScale,
+            onReadingBar = vm::setReadingBar,
+            onStats = vm::setStatsStrip,
+            onRecentRule = vm::setRecentRule,
+            onDock = { vm.go(Screen.DOCK) },
+            onTerminal = { vm.go(Screen.TERMINAL) },
+        )
+
+        DockItem.READING, DockItem.QUIZ -> LibraryScreen(
+            library = state.library,
+            docs = remember(state.records) { state.records.filter { it.isDoc }.sortedByDescending { it.updatedAt } },
+            busy = state.libraryBusy,
+            libraryTab = if (item == DockItem.QUIZ) 1 else 0,
+            showSwitcher = bothLibrary,
+            sectionsOpen = state.libSections,
+            onToggleSection = { key, open -> vm.toggleLibSection(key, open) },
+            onTab = vm::setLibraryTab,
+            onImport = vm::importFolder,
+            onAddFiles = vm::addFiles,
+            onRescan = vm::rescanFolder,
+            onRemoveFolder = vm::removeFolder,
+            onUse = { item2, start, pages -> vm.useFile(item2, start, pages) },
+            onDoc = vm::openAsDoc,
+            onQuiz = vm::quizFromDoc,
+            onOpenDoc = vm::openRecord,
+            onDeleteDoc = { vm.deleteRecord(it.id) },
+            onRemove = vm::removeFile,
+            onToast = vm::toast,
+            quizLibrary = state.quizLibrary,
+            quizBusy = state.quizBusy,
+            quizSessions = state.quizSessions,
+            wrongBook = state.wrongBook,
+            onQuizAddFolder = vm::importQuizFolder,
+            onQuizRescan = vm::rescanQuiz,
+            onQuizRemoveFolder = vm::removeQuizFolder,
+            onQuizStartFile = vm::startQuizFile,
+            onQuizStartGroup = vm::startQuizGroup,
+            onStartWrongFor = { uris, title -> vm.startWrongFor(uris, title) },
+        )
+    }
+}
+
 /** 页面层级：同级淡入淡出，跨级左右滑。 */
 private fun depthOf(screen: Screen): Int = when (screen) {
     Screen.RECORDS, Screen.LIBRARY, Screen.SETTINGS -> 0
-    Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.REVIEW, Screen.QUIZ -> 1
+    Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.DOCK, Screen.REVIEW, Screen.QUIZ -> 1
     Screen.LESSON, Screen.PLAY -> 2
 }
 
 private fun copyToClipboard(context: Context, text: String) {
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     manager.setPrimaryClip(ClipData.newPlainText("CaliEdu", text))
-}
-
-@Composable
-private fun Dock(
-    current: Screen,
-    libraryTab: Int,
-    order: List<String>,
-    hidden: Set<String>,
-    onSelect: (DockItem) -> Unit,
-) {
-    val skin = LocalSkin.current
-    // 只留图标：标题栏已经写着你在哪一页，label 只给读屏用。
-    val visible = order.mapNotNull { DockItem.of(it) }.filterNot { it.key in hidden }
-        .ifEmpty { DockItem.entries }
-
-    fun iconOf(item: DockItem): ImageVector = when (item) {
-        DockItem.RECORDS -> Icons.Rounded.AutoStories
-        DockItem.READING -> Icons.AutoMirrored.Rounded.MenuBook
-        DockItem.QUIZ -> Icons.Rounded.CheckCircle
-        DockItem.SETTINGS -> Icons.Rounded.Settings
-    }
-
-    fun selected(item: DockItem): Boolean = when (item) {
-        DockItem.RECORDS -> current == Screen.RECORDS
-        DockItem.READING -> current == Screen.LIBRARY && libraryTab == 0
-        DockItem.QUIZ -> current == Screen.LIBRARY && libraryTab == 1
-        DockItem.SETTINGS -> current == Screen.SETTINGS
-    }
-
-    Column {
-        if (skin.style == UiStyle.PRINT) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(skin.line)
-            )
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            visible.forEach { item ->
-                val isSelected = selected(item)
-                val lift by androidx.compose.animation.core.animateFloatAsState(
-                    targetValue = if (isSelected) 1f else 0f,
-                    animationSpec = androidx.compose.animation.core.tween(180),
-                    label = "dock",
-                )
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .clickable { onSelect(item) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (skin.style == UiStyle.MATERIAL) {
-                        Box(
-                            Modifier
-                                .background(
-                                    if (isSelected) skin.accentSoft else Color.Transparent,
-                                    CircleShape,
-                                )
-                                .padding(horizontal = 18.dp, vertical = 5.dp)
-                        ) {
-                            Icon(
-                                iconOf(item),
-                                contentDescription = item.label,
-                                tint = if (isSelected) skin.accentDeep else skin.sub,
-                                modifier = Modifier.size(skin.ui(21f)),
-                            )
-                        }
-                    } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                iconOf(item),
-                                contentDescription = item.label,
-                                tint = if (isSelected) skin.accent else skin.sub,
-                                modifier = Modifier.size(skin.ui(21f + lift * 2f)),
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Box(
-                                Modifier
-                                    .size(4.dp)
-                                    .background(if (isSelected) skin.accent else Color.Transparent, CircleShape)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable
