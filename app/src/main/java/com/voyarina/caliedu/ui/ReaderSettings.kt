@@ -130,10 +130,11 @@ internal fun AutoNextPicker(value: Long, onPick: (Long) -> Unit) {
     SegmentedRow(
         options = AutoNext.OPTIONS.map { it.second },
         selected = AutoNext.indexOf(value),
+        pill = true,
         onSelect = { index ->
             val ms = AutoNext.OPTIONS[index].first
             if (ms == AutoNext.CUSTOM) {
-                draft = if (AutoNext.isPreset(value)) "" else (value / 1000).toString()
+                draft = if (AutoNext.isPreset(value)) "" else formatSeconds(value)
                 editing = true
             } else {
                 onPick(ms)
@@ -151,7 +152,7 @@ internal fun AutoNextPicker(value: Long, onPick: (Long) -> Unit) {
             },
             text = {
                 Column {
-                    Text("1 ~ 60 秒", fontSize = skin.fs(12f), color = skin.sub)
+                    Text("输入秒数，最多两位小数", fontSize = skin.fs(12f), color = skin.sub)
                     Spacer(Modifier.height(10.dp))
                     Box(
                         Modifier
@@ -163,9 +164,9 @@ internal fun AutoNextPicker(value: Long, onPick: (Long) -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             BasicTextField(
                                 value = draft,
-                                onValueChange = { input -> draft = input.filter { it.isDigit() }.take(2) },
+                                onValueChange = { input -> draft = sanitizeDecimal(input) },
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 textStyle = TextStyle(fontSize = skin.bodySize, color = skin.text),
                                 modifier = Modifier.weight(1f),
                             )
@@ -176,9 +177,9 @@ internal fun AutoNextPicker(value: Long, onPick: (Long) -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val seconds = draft.toIntOrNull()
-                    if (seconds != null && seconds in 1..60) {
-                        onPick(seconds * 1000L)
+                    val seconds = draft.toDoubleOrNull()
+                    if (seconds != null && seconds > 0) {
+                        onPick((seconds * 1000.0).toLong())
                         editing = false
                     }
                 }) { Text("确定", color = skin.accentDeep) }
@@ -225,4 +226,32 @@ internal fun SheetAutoNextRow(value: Long, onPick: (Long) -> Unit) {
     }
     Spacer(Modifier.height(8.dp))
     AutoNextPicker(value = value, onPick = onPick)
+}
+
+/** 只留数字和一个小数点，小数最多两位。 */
+private fun sanitizeDecimal(input: String): String {
+    var dot = false
+    var decimals = 0
+    val out = StringBuilder()
+    for (ch in input) {
+        when {
+            ch.isDigit() -> {
+                if (dot && decimals >= 2) continue
+                out.append(ch)
+                if (dot) decimals++
+            }
+            ch == '.' && !dot -> {
+                dot = true
+                out.append(ch)
+            }
+        }
+    }
+    return out.toString()
+}
+
+/** 毫秒转回秒：整数不带小数点，小数去掉尾随 0。 */
+private fun formatSeconds(ms: Long): String {
+    val s = ms / 1000.0
+    return if (s == s.toLong().toDouble()) s.toLong().toString()
+    else s.toString().trimEnd('0').trimEnd('.')
 }

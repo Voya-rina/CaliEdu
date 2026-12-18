@@ -161,7 +161,16 @@ fun SettingsHome(
                 icon = Icons.Rounded.Info,
                 title = "版本",
                 trailing = version.ifBlank { "—" },
-                onClick = null,
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://github.com/voya-rina/caliedu"),
+                            ),
+                        )
+                    }
+                },
             )
             Spacer(Modifier.height(24.dp))
         }

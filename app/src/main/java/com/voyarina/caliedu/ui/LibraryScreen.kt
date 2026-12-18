@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
@@ -211,6 +213,8 @@ fun LibraryScreen(
     docs: List<LessonRecord>,
     busy: Boolean,
     libraryTab: Int,
+    readingListState: LazyListState,
+    quizListState: LazyListState,
     header: LibraryHeaderState,
     sectionsOpen: Map<String, Boolean>,
     onToggleSection: (String, Boolean) -> Unit,
@@ -259,6 +263,7 @@ fun LibraryScreen(
             if (libraryTab == 0) {
                 ReadingTab(
                     modifier = Modifier.fillMaxSize(),
+                    listState = readingListState,
                     sections = sections,
                     pinned = pinned,
                     loose = loose,
@@ -279,6 +284,7 @@ fun LibraryScreen(
             } else {
                 QuizTab(
                     modifier = Modifier.fillMaxSize(),
+                    listState = quizListState,
                     library = quizLibrary,
                     busy = quizBusy,
                     sessions = openSessions,
@@ -473,6 +479,7 @@ private fun TopIconAction(
 @Composable
 private fun ReadingTab(
     modifier: Modifier,
+    listState: LazyListState,
     sections: List<FolderSection>,
     pinned: List<Entry>,
     loose: List<Entry>,
@@ -486,7 +493,7 @@ private fun ReadingTab(
 ) {
     val skin = LocalSkin.current
     Column(modifier) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (pinned.isNotEmpty()) {
                 items(pinned, key = { "pin-${it.key}" }) { entry ->
                     EntryCard(
@@ -696,6 +703,7 @@ private fun EmptyVaultHint(title: String, subtitle: String, onGuide: () -> Unit)
 @Composable
 private fun QuizTab(
     modifier: Modifier,
+    listState: LazyListState,
     library: QuizLibrary,
     busy: Boolean,
     sessions: List<QuizSession>,
@@ -720,7 +728,7 @@ private fun QuizTab(
     }
     val active = remember(sessions) { sessions.filter { !it.finished } }
     Column(modifier) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (folders.isEmpty() && !busy) {
                 item { EmptyVaultHint("答题/ 里还没有 CSV 题库", "点这里看文件放哪里", onGuide) }
             }
@@ -1221,20 +1229,34 @@ private fun QuizFileCard(
             val wrongRatio = if (file.total > 0) wrong.toFloat() / file.total else 0f
             Column(
                 Modifier
-                    .weight(0.62f)
+                    .weight(1f)
                     .background(skin.accentSoft, wrongShape)
                     .border(0.75.dp, skin.accent.copy(alpha = 0.4f), wrongShape)
                     .clip(wrongShape)
                     .clickable(onClick = onWrong)
-                    .padding(horizontal = 10.dp, vertical = if (active) 5.dp else 9.dp),
+                    .padding(start = 11.dp, end = 12.dp, top = 9.dp, bottom = if (active) 5.dp else 9.dp),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Box(
+                        Modifier
+                            .size(skin.ui(26f))
+                            .background(skin.accent, RoundedCornerShape(7.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = skin.onAccent,
+                            modifier = Modifier.size(skin.ui(15f)),
+                        )
+                    }
+                    Spacer(Modifier.width(9.dp))
                     Text(
                         "错题",
-                        fontSize = skin.fs(11f),
+                        fontSize = skin.bodySize * 0.95f,
                         fontWeight = FontWeight.Medium,
                         color = skin.accentDeep,
                         maxLines = 1,

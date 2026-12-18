@@ -40,11 +40,13 @@ fun SegmentedRow(
     selected: Int,
     modifier: Modifier = Modifier,
     fraction: Float? = null,
+    pill: Boolean = false,
     onSelect: (Int) -> Unit,
 ) {
     val skin = LocalSkin.current
-    val outer = RoundedCornerShape(if (skin.pillChoices) 100.dp else 10.dp)
-    val inner = RoundedCornerShape(if (skin.pillChoices) 100.dp else 8.dp)
+    val round = skin.pillChoices || pill
+    val outer = RoundedCornerShape(if (round) 100.dp else 10.dp)
+    val inner = RoundedCornerShape(if (round) 100.dp else 8.dp)
     val last = (options.size - 1).coerceAtLeast(0).toFloat()
     val target = (fraction ?: selected.toFloat()).coerceIn(0f, last)
     val pos by animateFloatAsState(

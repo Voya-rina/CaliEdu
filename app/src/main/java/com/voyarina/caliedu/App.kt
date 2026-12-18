@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -123,6 +125,9 @@ fun CaliEduApp(
         val skin = LocalSkin.current
         val recordsHeader = remember { RecordsHeaderState() }
         val libraryHeader = remember { LibraryHeaderState() }
+        // 列表状态放在根层：进讲义时分页被移除，列表跟着销毁，回来才能停在原处。
+        val readingListState = rememberLazyListState()
+        val quizListState = rememberLazyListState()
         val isRoot = state.screen == Screen.RECORDS ||
             state.screen == Screen.LIBRARY || state.screen == Screen.SETTINGS
         val visibleDock = remember(state.dockOrder, state.dockHidden) {
@@ -212,6 +217,8 @@ fun CaliEduApp(
                             vm = vm,
                             recordsHeader = recordsHeader,
                             libraryHeader = libraryHeader,
+                            readingListState = readingListState,
+                            quizListState = quizListState,
                         )
                     }
                 } else {
@@ -449,6 +456,8 @@ private fun RootPage(
     vm: AppViewModel,
     recordsHeader: RecordsHeaderState,
     libraryHeader: LibraryHeaderState,
+    readingListState: LazyListState,
+    quizListState: LazyListState,
 ) {
     when (item) {
         DockItem.RECORDS -> RecordsScreen(
@@ -495,6 +504,8 @@ private fun RootPage(
             docs = remember(state.records) { state.records.filter { it.isDoc }.sortedByDescending { it.updatedAt } },
             busy = state.libraryBusy,
             libraryTab = if (item == DockItem.QUIZ) 1 else 0,
+            readingListState = readingListState,
+            quizListState = quizListState,
             header = libraryHeader,
             sectionsOpen = state.libSections,
             onToggleSection = { key, open -> vm.toggleLibSection(key, open) },
