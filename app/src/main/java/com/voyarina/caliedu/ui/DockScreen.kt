@@ -25,8 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -108,7 +106,7 @@ fun DockScreen(
         Spacer(Modifier.height(10.dp))
         PageHeader("Dock 栏", onBack)
         Text(
-            "长按拖动调整顺序，箭头也可以；开关控制显不显示；底栏至少留一项",
+            "长按拖动调整顺序；开关控制显不显示；底栏至少留一项",
             fontSize = skin.fs(11.5f),
             color = skin.sub,
             modifier = Modifier.padding(start = 2.dp, top = 2.dp),
@@ -121,15 +119,12 @@ fun DockScreen(
                     DockConfigRow(
                         item = item,
                         visible = item.key !in hidden,
-                        canUp = index > 0,
-                        canDown = index < items.lastIndex,
                         dragging = draggingKey == item.key,
                         offsetY = when {
                             draggingKey == item.key -> dragY
                             settleKey == item.key -> settleY.value
                             else -> 0f
                         },
-                        onMove = { delta -> onMove(item.key, delta) },
                         onDragStart = {
                             settleJob?.cancel()
                             settleJob = null
@@ -182,11 +177,8 @@ fun DockScreen(
 private fun DockConfigRow(
     item: DockItem,
     visible: Boolean,
-    canUp: Boolean,
-    canDown: Boolean,
     dragging: Boolean,
     offsetY: Float,
-    onMove: (Int) -> Unit,
     onDragStart: () -> Unit,
     onDrag: (Float) -> Unit,
     onDragEnd: () -> Unit,
@@ -250,28 +242,7 @@ private fun DockConfigRow(
         Icon(icon, contentDescription = null, tint = if (visible) skin.accent else skin.sub, modifier = Modifier.size(19.dp))
         Spacer(Modifier.width(13.dp))
         Text(item.label, fontSize = skin.bodySize, color = if (visible) skin.text else skin.sub, modifier = Modifier.weight(1f))
-        DockArrow(Icons.Rounded.KeyboardArrowUp, "上移", canUp) { onMove(-1) }
-        DockArrow(Icons.Rounded.KeyboardArrowDown, "下移", canDown) { onMove(1) }
-        Spacer(Modifier.width(4.dp))
         SkinSwitch(checked = visible, onCheckedChange = onVisible)
     }
 }
 
-@Composable
-private fun DockArrow(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    val skin = LocalSkin.current
-    Box(
-        Modifier
-            .size(32.dp)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = if (enabled) skin.sub else skin.line,
-            modifier = Modifier.size(19.dp),
-        )
-    }
-}

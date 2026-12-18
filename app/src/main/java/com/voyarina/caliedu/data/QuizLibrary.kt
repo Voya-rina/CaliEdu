@@ -71,6 +71,12 @@ data class QuizFolder(
 @Immutable
 data class QuizLibrary(
     val folders: List<QuizFolder> = emptyList(),
+    /** 用户自定义标签：key 是 CSV 的 uri。 */
+    val tags: Map<String, List<String>> = emptyMap(),
+    /** 文件夹顺序（含本机题库的 treeUri）；本机题库目录不落盘，靠这个保住它被拖到的位置。 */
+    val folderOrder: List<String> = emptyList(),
+    /** 用户手动移出题库列表的 CSV，重扫也继续藏着。 */
+    val hidden: List<String> = emptyList(),
 ) {
     val useable: List<QuizFolder> get() = folders.filter { it.vault || it.treeUri.isNotBlank() }
     val allFiles: List<QuizFile> get() = folders.flatMap { it.files }
@@ -337,6 +343,35 @@ object Vault {
             folderName = "本机题库 · $QUIZ_DIR",
             folderPath = prettyPath(dir) + "\\",
         )
+    }
+
+    /** 资料目录里一个真实存在的文件，文件管理页用。 */
+    data class VaultFileInfo(
+        val path: String = "",
+        val relPath: String = "",
+        val size: Long = 0L,
+        val modified: Long = 0L,
+    )
+
+    /** 列出 CaliEdu 自己目录里的全部阅读资料与题库文件（含子目录）。 */
+    fun listFiles(ctx: Context): List<VaultFileInfo> {
+        val out = mutableListOf<VaultFileInfo>()
+        fun walk(dir: File, prefix: String, depth: Int) {
+            if (depth > 5 || out.size >= 500) return
+            dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))?.forEach { f ->
+                if (f.name.startsWith(".")) return@forEach
+                if (f.isDirectory) {
+                    walk(f, "$prefix${f.name}/", depth + 1)
+                } else if (PdfItem.TEXT_SUFFIXES.any { f.name.endsWith(it, ignoreCase = true) } ||
+                    f.name.endsWith(".csv", ignoreCase = true)
+                ) {
+                    out += VaultFileInfo(f.absolutePath, prefix + f.name, f.length(), f.lastModified())
+                }
+            }
+        }
+        walk(readingDir(ctx), "$READING_DIR/", 0)
+        walk(quizDir(ctx), "$QUIZ_DIR/", 0)
+        return out
     }
 
     private val GUIDE_TEXT = """

@@ -3,6 +3,7 @@ package com.voyarina.caliedu
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -102,12 +103,20 @@ fun CaliEduApp(
     vm: AppViewModel = viewModel(),
     sharedText: String? = null,
     onSharedConsumed: () -> Unit = {},
+    sharedFile: Uri? = null,
+    onFileConsumed: () -> Unit = {},
 ) {
     val state = vm.state
     LaunchedEffect(sharedText) {
         if (!sharedText.isNullOrBlank()) {
             vm.onInput(sharedText)
             onSharedConsumed()
+        }
+    }
+    LaunchedEffect(sharedFile) {
+        if (sharedFile != null) {
+            vm.importSharedFile(sharedFile)
+            onFileConsumed()
         }
     }
     val context = LocalContext.current
@@ -455,6 +464,8 @@ private fun RootHeader(
 
         DockItem.READING, DockItem.QUIZ -> LibraryHeader(
             state = libraryHeader,
+            library = state.library,
+            quizLibrary = state.quizLibrary,
             libraryTab = if (item == DockItem.QUIZ) 1 else 0,
             busy = state.libraryBusy,
             quizBusy = state.quizBusy,
@@ -463,6 +474,8 @@ private fun RootHeader(
             onQuizAddFolder = vm::importQuizFolder,
             onRescan = vm::rescanFolder,
             onQuizRescan = vm::rescanQuiz,
+            onDeleteVaultFile = vm::deleteVaultFile,
+            onDeleteImportedFile = vm::deleteImportedFile,
             onToast = vm::toast,
         )
 
@@ -530,6 +543,18 @@ private fun RootPage(
             quizListState = quizListState,
             header = libraryHeader,
             sectionsOpen = state.libSections,
+            libraryTags = state.library.tags,
+            quizTags = state.quizLibrary.tags,
+            readingTagFilter = state.readingTagFilter,
+            quizTagFilter = state.quizTagFilter,
+            onReadingTagFilter = vm::setReadingTagFilter,
+            onQuizTagFilter = vm::setQuizTagFilter,
+            onEntryTags = vm::setEntryTags,
+            onQuizFileTags = vm::setQuizFileTags,
+            onQuizRemoveFile = vm::removeQuizFile,
+            onRenameFile = vm::renameStoredFile,
+            onReorderReadingFolder = vm::moveReadingFolder,
+            onReorderQuizFolder = vm::moveQuizFolder,
             onToggleSection = { key, open -> vm.toggleLibSection(key, open) },
             onRemoveFolder = vm::removeFolder,
             onUse = { item2, start, pages -> vm.useFile(item2, start, pages) },

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -278,6 +279,9 @@ data class UiState(
     val libSections: Map<String, Boolean> = emptyMap(),
     /** 资料页当前分支：0 阅读 / 1 答题。 */
     val libraryTab: Int = 0,
+    /** 资料页按标签筛选：空 = 全部。阅读 / 答题各管各的。 */
+    val readingTagFilter: String = "",
+    val quizTagFilter: String = "",
     /** 从阅读器回来且这趟真的改了进度时自增；阅读列表据此滚回顶部。 */
     val readingTopTick: Int = 0,
     val quizLibrary: QuizLibrary = QuizLibrary(),
@@ -716,25 +720,111 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- 资料夹
 
-    /** 本机专用资料夹 + 用户用 SAF 选的多个文件夹一起重扫。单个文件夹读不了就保留上次结果。 */
+    /** 本机专用资料夹 + 用户用 SAF 选的多个文件夹一起重扫。单个文件夹读不了就保留上次结果。
+     *  顺序沿用当前 folders（用户拖过顺序），新出现的本机资料夹放最前。 */
     private suspend fun scanLibraryAll(base: PdfLibrary): PdfLibrary = withContext(Dispatchers.IO) {
         val ctx = getApplication<Application>()
         runCatching { Vault.ensure(ctx) }
         val vault = runCatching { Vault.scanReading(ctx) }.getOrNull()
-        val users = base.allFolders.filterNot { it.vault }.map { folder ->
-            runCatching { PdfScanner.scanFolder(ctx, Uri.parse(folder.treeUri)) }.getOrElse { folder }
+        val scannedUsers = base.allFolders.filterNot { it.vault }.associate { folder ->
+            folder.treeUri to runCatching { PdfScanner.scanFolder(ctx, Uri.parse(folder.treeUri)) }.getOrElse { folder }
         }
-        base.withFolders(listOfNotNull(vault) + users)
+        val ordered = base.allFolders.mapNotNull { old ->
+            if (old.vault) vault ?: old else scannedUsers[old.treeUri] ?: old
+        }.toMutableList()
+        if (ordered.none { it.vault } && vault != null) ordered.add(0, vault)
+        base.withFolders(ordered)
     }
 
     private suspend fun scanQuizAll(base: QuizLibrary): QuizLibrary = withContext(Dispatchers.IO) {
         val ctx = getApplication<Application>()
         runCatching { Vault.ensure(ctx) }
         val vault = runCatching { Vault.scanQuiz(ctx) }.getOrNull()
-        val users = base.folders.filterNot { it.vault }.map { folder ->
-            runCatching { QuizScanner.scanFolder(ctx, Uri.parse(folder.treeUri)) }.getOrElse { folder }
+        val scannedUsers = base.folders.filterNot { it.vault }.associate { folder ->
+            folder.treeUri to runCatching { QuizScanner.scanFolder(ctx, Uri.parse(folder.treeUri)) }.getOrElse { folder }
         }
-        QuizLibrary(listOfNotNull(vault) + users)
+        val byUri = buildMap {
+            vault?.let { put(it.treeUri, it) }
+            putAll(scannedUsers)
+        }
+        val ordered = base.folderOrder.mapNotNull { byUri[it] }.toMutableList()
+        if (ordered.none { it.vault }) vault?.let { ordered.add(0, it) }
+        base.folders.forEach { folder -> if (ordered.none { it.treeUri == folder.treeUri }) byUri[folder.treeUri]?.let { ordered.add(it) } }
+        val visible = if (base.hidden.isEmpty()) ordered else ordered.map { folder ->
+            folder.copy(files = folder.files.filterNot { it.uri in base.hidden })
+        }
+        QuizLibrary(visible, tags = base.tags, folderOrder = ordered.map { it.treeUri }, hidden = base.hidden)
+    }
+
+    /** 题库存档只存用户选的文件夹（本机题库靠重扫），但标签、顺序和隐藏名单要一起带上。 */
+    private fun quizLibraryForStore(lib: QuizLibrary): QuizLibrary = QuizLibrary(
+        folders = lib.folders.filterNot { it.vault },
+        tags = lib.tags,
+        folderOrder = lib.folders.map { it.treeUri },
+        hidden = lib.hidden,
+    )
+
+    private fun persistQuizLibrary(lib: QuizLibrary) {
+        val stored = quizLibraryForStore(lib)
+        viewModelScope.launch { runCatching { store.saveQuizLibrary(stored) } }
+    }
+
+    private fun cleanTags(raw: List<String>): List<String> =
+        raw.map { it.trim().trimStart('#').take(16) }.filter { it.isNotBlank() }.distinct().take(8)
+
+    fun setReadingTagFilter(tag: String) {
+        state = state.copy(readingTagFilter = tag.trim())
+    }
+
+    fun setQuizTagFilter(tag: String) {
+        state = state.copy(quizTagFilter = tag.trim())
+    }
+
+    /** 给一份阅读资料（文件或讲义）换标签。key 见 LibraryScreen 的 tagKey。 */
+    fun setEntryTags(key: String, tags: List<String>) {
+        if (key.isBlank()) return
+        val clean = cleanTags(tags)
+        val lib = state.library
+        val nextTags = if (clean.isEmpty()) lib.tags - key else lib.tags + (key to clean)
+        if (nextTags == lib.tags) return
+        val next = lib.copy(tags = nextTags)
+        state = state.copy(library = next)
+        viewModelScope.launch { runCatching { store.saveLibrary(next) } }
+    }
+
+    /** 给一份 CSV 题库换标签。 */
+    fun setQuizFileTags(uri: String, tags: List<String>) {
+        if (uri.isBlank()) return
+        val clean = cleanTags(tags)
+        val lib = state.quizLibrary
+        val nextTags = if (clean.isEmpty()) lib.tags - uri else lib.tags + (uri to clean)
+        if (nextTags == lib.tags) return
+        val next = lib.copy(tags = nextTags)
+        state = state.copy(quizLibrary = next)
+        persistQuizLibrary(next)
+    }
+
+    /** 拖动文件夹排序：把 treeUri 挪到 toIndex（按当前文件夹列表的下标）。 */
+    fun moveReadingFolder(treeUri: String, toIndex: Int) {
+        val current = state.library.allFolders
+        val from = current.indexOfFirst { it.treeUri == treeUri }
+        val to = toIndex.coerceIn(0, current.lastIndex)
+        if (from < 0 || from == to) return
+        val moved = current.toMutableList().apply { add(to, removeAt(from)) }
+        val next = state.library.withFolders(moved)
+        state = state.copy(library = next)
+        viewModelScope.launch { runCatching { store.saveLibrary(next) } }
+    }
+
+    fun moveQuizFolder(treeUri: String, toIndex: Int) {
+        val current = state.quizLibrary.folders
+        val from = current.indexOfFirst { it.treeUri == treeUri }
+        val to = toIndex.coerceIn(0, current.lastIndex)
+        if (from < 0 || from == to) return
+        val moved = current.toMutableList().apply { add(to, removeAt(from)) }
+        val next = state.quizLibrary.copy(folders = moved, folderOrder = moved.map { it.treeUri })
+        state = state.copy(quizLibrary = next)
+        persistQuizLibrary(next)
     }
 
     /** 添加一个资料文件夹。可以反复调用叠加多个；同一个文件夹再选一次只是刷新它。 */
@@ -824,6 +914,295 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         state = state.copy(library = library)
         viewModelScope.launch { store.saveLibrary(library) }
         toast("不再列在资料夹里，磁盘上的文件没动")
+    }
+
+    /**
+     * 重命名一份已存的资料或题库 CSV（真实改文件名 / SAF 文档名）。
+     * 目录项、进度记录、标签、错题本与进行中的题库引用一起跟着改，别留下指向旧 uri 的死引用。
+     */
+    fun renameStoredFile(oldUri: String, rawName: String) {
+        val ctx = getApplication<Application>()
+        val newName = rawName.trim()
+        if (newName.isEmpty() || newName == "." || newName == "..") { toast("文件名不能为空"); return }
+        if (newName.any { it == '/' || it == '\\' || it == ':' || it == '*' || it == '?' || it == '"' || it == '<' || it == '>' || it == '|' }) {
+            toast("文件名里不能带 / \\ : * ? \" < > |")
+            return
+        }
+        if (newName.length > 80) { toast("文件名太长了"); return }
+        val readItem = state.library.allItems.firstOrNull { it.uri == oldUri }
+        val quizFile = state.quizLibrary.folders.flatMap { it.files }.firstOrNull { it.uri == oldUri }
+        if (readItem == null && quizFile == null) { toast("找不到这个文件"); return }
+        val newUri: String = when {
+            oldUri.startsWith("file://") -> {
+                val file = File(Uri.parse(oldUri).path ?: return)
+                if (!file.exists()) { toast("原文件已经不在了"); return }
+                val target = File(file.parentFile, newName)
+                if (target.exists() && target.canonicalPath != file.canonicalPath) { toast("同名文件已存在"); return }
+                if (!file.renameTo(target)) { toast("重命名失败"); return }
+                Uri.fromFile(target).toString()
+            }
+            oldUri.startsWith("content://") -> {
+                val renamed = runCatching {
+                    DocumentsContract.renameDocument(ctx.contentResolver, Uri.parse(oldUri), newName)
+                }.getOrNull()
+                if (renamed == null) { toast("这个位置不支持重命名"); return }
+                renamed.toString()
+            }
+            else -> { toast("这个文件不支持重命名"); return }
+        }
+
+        if (readItem != null) {
+            val lib = state.library
+            val nextFolders = lib.allFolders.map { f ->
+                f.copy(items = f.items.map { if (it.uri == oldUri) it.copy(name = newName, uri = newUri) else it })
+            }
+            val next = lib.withFolders(nextFolders).copy(
+                extraItems = lib.extraItems.map { if (it.uri == oldUri) it.copy(name = newName, uri = newUri) else it },
+                hidden = lib.hidden.map { if (it == oldUri) newUri else it },
+                tags = lib.tags.mapKeys { (k, _) -> if (k == oldUri) newUri else k },
+            )
+            state = state.copy(library = next)
+            viewModelScope.launch { runCatching { store.saveLibrary(next) } }
+            val changed = state.records.filter { it.uri == oldUri }
+            if (changed.isNotEmpty()) {
+                state = state.copy(records = state.records.map { if (it.uri == oldUri) it.copy(uri = newUri) else it })
+                viewModelScope.launch {
+                    changed.forEach { rec -> runCatching { lessons.save(rec.copy(uri = newUri)) } }
+                }
+            }
+        }
+
+        if (quizFile != null) {
+            val lib = state.quizLibrary
+            val next = lib.copy(
+                folders = lib.folders.map { f ->
+                    f.copy(files = f.files.map { qf ->
+                        if (qf.uri != oldUri) qf else qf.copy(
+                            name = newName,
+                            uri = newUri,
+                            relPath = renameRelPath(qf.relPath, newName),
+                        )
+                    })
+                },
+                tags = lib.tags.mapKeys { (k, _) -> if (k == oldUri) newUri else k },
+                hidden = lib.hidden.map { if (it == oldUri) newUri else it },
+            )
+            state = state.copy(quizLibrary = next)
+            persistQuizLibrary(next)
+            // 错题本 origin
+            val book = state.wrongBook
+            if (book.entries.any { it.origin == oldUri }) {
+                val nextBook = book.copy(entries = book.entries.map { if (it.origin == oldUri) it.copy(origin = newUri) else it })
+                state = state.copy(wrongBook = nextBook)
+                viewModelScope.launch { runCatching { store.saveWrongBook(nextBook) } }
+            }
+            // 挂起的刷题轮次：origins / source / key 一起换到新 uri，继续做也接得上
+            var changedSessions = false
+            var activeKey = state.activeQuizKey
+            val nextSessions = state.quizSessions.map { s ->
+                val hit = s.origins.any { it == oldUri } || s.source.contains(oldUri)
+                if (!hit) s else {
+                    changedSessions = true
+                    val wrong = s.source.startsWith("wrongbook") || s.source.startsWith("wrongset")
+                    val nextOrigins = s.origins.map { if (it == oldUri) newUri else it }
+                    val nextSource = if (wrong) s.source else s.source.replace(oldUri, newUri)
+                    val nextKey = if (wrong) s.key else "${s.title}::$nextSource"
+                    if (s.key == activeKey) activeKey = nextKey
+                    s.copy(key = nextKey, source = nextSource, origins = nextOrigins)
+                }
+            }
+            if (changedSessions) {
+                state = state.copy(quizSessions = nextSessions, activeQuizKey = activeKey)
+                saveSessions()
+            }
+        }
+        toast("已重命名为 $newName")
+    }
+
+    private fun renameRelPath(relPath: String, newName: String): String {
+        val slash = relPath.lastIndexOf('/')
+        return if (slash < 0) newName else relPath.substring(0, slash + 1) + newName
+    }
+
+    /** 文件管理页里彻底删掉 Vault 里的一个真实文件，然后重扫两边列表。 */
+    fun deleteVaultFile(path: String) {
+        val ctx = getApplication<Application>()
+        val root = runCatching { Vault.root(ctx).canonicalFile }.getOrNull() ?: return
+        val file = runCatching { File(path).canonicalFile }.getOrNull() ?: return
+        if (!file.path.startsWith(root.path + File.separator)) {
+            toast("只能删除 CaliEdu 资料目录里的文件")
+            return
+        }
+        if (!file.exists()) { toast("文件已经不在了"); return }
+        val ok = runCatching { file.delete() }.getOrDefault(false)
+        if (!ok) { toast("删除失败，检查一下文件是否被占用"); return }
+        val oldUri = Uri.fromFile(file).toString()
+        val doomedDocs = state.records.filter { it.uri == oldUri }
+        val lib = state.library
+        val quizLib = state.quizLibrary
+        state = state.copy(
+            library = lib.copy(
+                tags = lib.tags - oldUri - doomedDocs.map { it.id },
+                hidden = lib.hidden - oldUri,
+            ),
+            quizLibrary = quizLib.copy(tags = quizLib.tags - oldUri, hidden = quizLib.hidden - oldUri),
+            records = state.records.filterNot { it.uri == oldUri },
+            libraryBusy = true,
+            quizBusy = true,
+        )
+        viewModelScope.launch {
+            doomedDocs.forEach { runCatching { lessons.delete(it.id) } }
+            val nextLib = scanLibraryAll(state.library)
+            val nextQuiz = scanQuizAll(state.quizLibrary)
+            runCatching { store.saveLibrary(nextLib) }
+            runCatching { store.saveQuizLibrary(quizLibraryForStore(nextQuiz)) }
+            state = state.copy(library = nextLib, quizLibrary = nextQuiz, libraryBusy = false, quizBusy = false)
+            toast("已删除文件")
+        }
+    }
+
+    /**
+     * 删除导入文件夹（SAF）里的一个文档。App 只拿了读取授权时系统会拒绝，
+     * 这时通过 onBlocked 告诉界面去引导用户用系统文件管理器处理。
+     */
+    fun deleteImportedFile(uri: String, onBlocked: (String) -> Unit) {
+        val ctx = getApplication<Application>()
+        val docUri = runCatching { Uri.parse(uri) }.getOrNull()
+        if (docUri == null || !uri.startsWith("content://")) {
+            onBlocked("这个文件所在的位置不支持在 App 里删除。")
+            return
+        }
+        state = state.copy(libraryBusy = true, quizBusy = true)
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, docUri) }.getOrDefault(false)
+            }
+            if (!ok) {
+                state = state.copy(libraryBusy = false, quizBusy = false)
+                onBlocked("这个导入的文件夹没有写入权限，App 删不掉里面的文件。")
+                return@launch
+            }
+            val doomedDocs = state.records.filter { it.uri == uri }
+            val lib = state.library
+            val quizLib = state.quizLibrary
+            state = state.copy(
+                library = lib.copy(
+                    tags = lib.tags - uri - doomedDocs.map { it.id },
+                    hidden = lib.hidden - uri,
+                ).withFolders(
+                    lib.allFolders.map { f -> f.copy(items = f.items.filterNot { it.uri == uri }) }
+                ).copy(extraItems = lib.extraItems.filterNot { it.uri == uri }),
+                quizLibrary = quizLib.copy(
+                    tags = quizLib.tags - uri,
+                    hidden = quizLib.hidden - uri,
+                    folders = quizLib.folders.map { f -> f.copy(files = f.files.filterNot { it.uri == uri }) },
+                ),
+                records = state.records.filterNot { it.uri == uri },
+                libraryBusy = true,
+                quizBusy = true,
+            )
+            viewModelScope.launch {
+                doomedDocs.forEach { runCatching { lessons.delete(it.id) } }
+                val nextLib = scanLibraryAll(state.library)
+                val nextQuiz = scanQuizAll(state.quizLibrary)
+                runCatching { store.saveLibrary(nextLib) }
+                runCatching { store.saveQuizLibrary(quizLibraryForStore(nextQuiz)) }
+                state = state.copy(library = nextLib, quizLibrary = nextQuiz, libraryBusy = false, quizBusy = false)
+                toast("已删除文件")
+            }
+        }
+    }
+
+    /**
+     * 微信 / QQ 等「用 CaliEdu 打开」或分享过来的文件：按扩展名复制进
+     * CaliEdu/阅读 或 CaliEdu/答题，重扫资料库，然后尽量直接打开。
+     */
+    fun importSharedFile(uri: Uri) {
+        val ctx = getApplication<Application>()
+        state = state.copy(libraryBusy = true, quizBusy = true, error = null)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    Vault.ensure(ctx)
+                    var name = ""
+                    runCatching {
+                        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) name = c.getString(0).orEmpty()
+                        }
+                    }
+                    if (name.isBlank()) name = uri.lastPathSegment?.substringAfterLast('/').orEmpty()
+                    name = name.substringAfterLast('/').substringAfterLast('\\').trim()
+                    if (name.isBlank()) name = "导入文件"
+                    val lower = name.lowercase()
+                    val isQuiz = lower.endsWith(".csv")
+                    val isRead = PdfItem.TEXT_SUFFIXES.any { lower.endsWith(it) }
+                    if (!isQuiz && !isRead) throw IllegalArgumentException("只支持 md / txt / tex 讲义和 csv 题库")
+                    val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("读不出文件内容")
+                    if (bytes.isEmpty()) throw IllegalStateException("文件是空的")
+                    val dir = if (isQuiz) Vault.quizDir(ctx) else Vault.readingDir(ctx)
+                    dir.mkdirs()
+                    var target = File(dir, name)
+                    if (target.exists()) {
+                        val same = runCatching { target.readBytes().contentEquals(bytes) }.getOrDefault(false)
+                        if (!same) {
+                            val base = name.substringBeforeLast('.')
+                            val ext = name.substringAfterLast('.', "")
+                            var i = 1
+                            while (true) {
+                                val cand = File(dir, if (ext.isBlank()) "$base ($i)" else "$base ($i).$ext")
+                                if (!cand.exists()) { target = cand; break }
+                                i += 1
+                            }
+                            target.writeBytes(bytes)
+                            name = target.name
+                        }
+                    } else {
+                        target.writeBytes(bytes)
+                    }
+                    Triple(isQuiz, target, name)
+                }
+            }
+            result.onFailure { e ->
+                state = state.copy(libraryBusy = false, quizBusy = false)
+                toast("导入失败：${e.message ?: "读不出文件"}")
+            }
+            result.onSuccess { (isQuiz, file, name) ->
+                val savedUri = Uri.fromFile(file).toString()
+                if (isQuiz) {
+                    state = state.copy(
+                        quizLibrary = state.quizLibrary.copy(hidden = state.quizLibrary.hidden - savedUri),
+                        libraryBusy = false,
+                        quizBusy = false,
+                    )
+                    val nextQuiz = scanQuizAll(state.quizLibrary)
+                    state = state.copy(quizLibrary = nextQuiz, libraryBusy = false, quizBusy = false)
+                    val qf = nextQuiz.folders.flatMap { it.files }.firstOrNull { it.uri == savedUri }
+                    toast("已保存到 答题/$name")
+                    state = state.copy(screen = Screen.LIBRARY, libraryTab = 1)
+                    if (qf != null && qf.error.isBlank() && qf.total > 0) {
+                        startQuizFile(qf)
+                    }
+                } else {
+                    // 同名同位置的旧文件之前可能被「移出列表」隐藏过，新导入的要显示出来
+                    state = state.copy(library = state.library.copy(hidden = state.library.hidden - savedUri))
+                    val nextLib = scanLibraryAll(state.library)
+                    runCatching { store.saveLibrary(nextLib) }
+                    state = state.copy(
+                        library = nextLib,
+                        libraryBusy = false,
+                        quizBusy = false,
+                        screen = Screen.LIBRARY,
+                        libraryTab = 0,
+                    )
+                    val item = nextLib.allItems.firstOrNull { it.uri == savedUri }
+                    toast("已保存到 阅读/$name")
+                    if (item != null && item.isMarkdown) {
+                        openAsDoc(item)
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -1000,8 +1379,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
             val vault = withContext(Dispatchers.IO) { runCatching { Vault.scanQuiz(ctx) }.getOrNull() } ?: return@launch
-            val users = state.quizLibrary.folders.filterNot { it.vault }
-            state = state.copy(quizLibrary = QuizLibrary(listOf(vault) + users))
+            val lib = state.quizLibrary
+            val hidden = lib.hidden
+            val ordered = lib.folders.map {
+                if (!it.vault) it
+                else if (hidden.isEmpty()) vault
+                else vault.copy(files = vault.files.filterNot { f -> f.uri in hidden })
+            }.toMutableList()
+            if (ordered.none { it.vault }) ordered.add(0, if (hidden.isEmpty()) vault else vault.copy(files = vault.files.filterNot { f -> f.uri in hidden }))
+            state = state.copy(quizLibrary = lib.copy(folders = ordered, folderOrder = ordered.map { it.treeUri }))
         }
     }
 
@@ -1010,7 +1396,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         state = state.copy(quizBusy = true, error = null, libraryBusy = true)
         viewModelScope.launch {
             val next = scanQuizAll(state.quizLibrary)
-            runCatching { store.saveQuizLibrary(QuizLibrary(next.folders.filterNot { it.vault })) }
+            runCatching { store.saveQuizLibrary(quizLibraryForStore(next)) }
             state = state.copy(quizLibrary = next, quizBusy = false, libraryBusy = false)
         }
     }
@@ -1026,10 +1412,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             result.onSuccess { scanned ->
-                val users = state.quizLibrary.folders.filterNot { it.vault }.filterNot { it.treeUri == scanned.treeUri } + scanned
-                val vault = state.quizLibrary.folders.firstOrNull { it.vault }
-                val next = QuizLibrary(listOfNotNull(vault) + users)
-                runCatching { store.saveQuizLibrary(QuizLibrary(users)) }
+                val current = state.quizLibrary.folders
+                val ordered = (current.filterNot { it.treeUri == scanned.treeUri } + scanned).toMutableList()
+                val vault = current.firstOrNull { it.vault }
+                if (ordered.none { it.vault } && vault != null) ordered.add(0, vault)
+                val next = state.quizLibrary.copy(folders = ordered, folderOrder = ordered.map { it.treeUri })
+                runCatching { store.saveQuizLibrary(quizLibraryForStore(next)) }
                 state = state.copy(quizLibrary = next, quizBusy = false)
                 toast("已添加题库：${scanned.folderName.ifBlank { "已选文件夹" }} · ${scanned.total} 题")
             }.onFailure { e ->
@@ -1040,11 +1428,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeQuizFolder(treeUri: String) {
         if (treeUri.startsWith(QuizFolder.VAULT_PREFIX)) return
-        val users = state.quizLibrary.folders.filterNot { it.vault }.filterNot { it.treeUri == treeUri }
-        val vault = state.quizLibrary.folders.firstOrNull { it.vault }
-        state = state.copy(quizLibrary = QuizLibrary(listOfNotNull(vault) + users))
-        viewModelScope.launch { store.saveQuizLibrary(QuizLibrary(users)) }
+        val lib = state.quizLibrary
+        val ordered = lib.folders.filterNot { it.treeUri == treeUri }
+        val next = lib.copy(folders = ordered, folderOrder = ordered.map { it.treeUri })
+        state = state.copy(quizLibrary = next)
+        persistQuizLibrary(next)
         toast("已移出题库文件夹，磁盘上的文件没动")
+    }
+
+    /** 把一个 CSV 移出题库列表（只记进 hidden，磁盘文件不动，重扫也不会再冒出来）。 */
+    fun removeQuizFile(uri: String) {
+        if (uri.isBlank()) return
+        val lib = state.quizLibrary
+        if (uri in lib.hidden) return
+        val next = lib.copy(
+            folders = lib.folders.map { f -> f.copy(files = f.files.filterNot { it.uri == uri }) },
+            hidden = (lib.hidden + uri).distinct(),
+        )
+        state = state.copy(quizLibrary = next)
+        persistQuizLibrary(next)
+        toast("已移出题库列表，磁盘上的文件没动")
     }
 
     /** 开始刷一个 CSV：读原文 → 解析 → 开一轮。同一份还有没做完的就直接接着做。 */

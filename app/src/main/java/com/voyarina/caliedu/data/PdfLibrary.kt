@@ -80,6 +80,8 @@ data class PdfLibrary(
     /** 用户手动移出列表的那几个。重扫文件夹时会照着这份名单把它们继续藏起来。 */
     val hidden: List<String> = emptyList(),
     val folders: List<LibraryFolder> = emptyList(),
+    /** 用户自定义标签：key 是条目稳定标识（文件 uri，或没有文件的讲义用记录 id）。 */
+    val tags: Map<String, List<String>> = emptyMap(),
 ) {
     /** 统一视图：新数据看 [folders]，老存档退回单文件夹字段。 */
     val allFolders: List<LibraryFolder>
