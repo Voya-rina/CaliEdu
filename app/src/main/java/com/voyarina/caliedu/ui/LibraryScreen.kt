@@ -583,7 +583,7 @@ private fun FolderHeader(
             .fillMaxWidth()
             .clip(RoundedCornerShape(skin.radiusChoice))
             .background(skin.surface, RoundedCornerShape(skin.radiusChoice))
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.75.dp, skin.line, RoundedCornerShape(skin.radiusChoice))
+            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 1.dp, skin.accent.copy(alpha = 0.55f), RoundedCornerShape(skin.radiusChoice))
             .clickable(onClick = onToggle)
             .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -827,7 +827,7 @@ private fun QuizFolderHeader(
             .fillMaxWidth()
             .clip(RoundedCornerShape(skin.radiusChoice))
             .background(skin.surface, RoundedCornerShape(skin.radiusChoice))
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.75.dp, skin.line, RoundedCornerShape(skin.radiusChoice))
+            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 1.dp, skin.accent.copy(alpha = 0.55f), RoundedCornerShape(skin.radiusChoice))
             .clickable(onClick = onToggle)
             .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1217,22 +1217,52 @@ private fun QuizFileCard(
 
         if (!broken && wrong > 0) {
             Spacer(Modifier.width(8.dp))
-            Box(
+            val wrongShape = RoundedCornerShape(skin.radiusCard)
+            val wrongRatio = if (file.total > 0) wrong.toFloat() / file.total else 0f
+            Column(
                 Modifier
-                    .clip(RoundedCornerShape(100.dp))
-                    .background(skin.accentSoft)
-                    .border(0.75.dp, skin.accent.copy(alpha = 0.4f), RoundedCornerShape(100.dp))
+                    .weight(0.62f)
+                    .background(skin.accentSoft, wrongShape)
+                    .border(0.75.dp, skin.accent.copy(alpha = 0.4f), wrongShape)
+                    .clip(wrongShape)
                     .clickable(onClick = onWrong)
-                    .padding(horizontal = 11.dp, vertical = 9.dp),
-                contentAlignment = Alignment.Center,
+                    .padding(horizontal = 10.dp, vertical = if (active) 5.dp else 9.dp),
             ) {
-                Text(
-                    "错题 $wrong",
-                    fontSize = skin.fs(11.5f),
-                    fontWeight = FontWeight.Medium,
-                    color = skin.accentDeep,
-                    maxLines = 1,
-                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "错题",
+                        fontSize = skin.fs(11f),
+                        fontWeight = FontWeight.Medium,
+                        color = skin.accentDeep,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "$wrong/${file.total} 题",
+                        fontSize = skin.fs(11.5f),
+                        fontWeight = FontWeight.Medium,
+                        color = skin.accentDeep,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.height(5.dp))
+                val barShape = RoundedCornerShape(100.dp)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(skin.accent.copy(alpha = 0.2f), barShape)
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(wrongRatio.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .background(skin.accent, barShape)
+                    )
+                }
             }
         }
     }
@@ -1351,7 +1381,7 @@ private fun EntryCard(
                 onClick = { if (!busy) onClick() },
                 onLongClick = { if (!busy) onMore() },
             )
-            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -1388,7 +1418,7 @@ private fun EntryCard(
                 } else {
                     Box(
                         Modifier
-                            .size(skin.ui(34f))
+                            .size(skin.ui(28f))
                             .clip(CircleShape)
                             .clickable(onClick = onMore),
                         contentAlignment = Alignment.Center,

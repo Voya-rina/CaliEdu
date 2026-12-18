@@ -331,10 +331,14 @@ private fun followingCode(nodes: List<MdNode>, from: Int): Pair<String, Int> {
  * ` ```python … ``` ` 于是变成几段错乱的行内代码：没高亮、没换行、没底色。
  * 这里按围栏切开，代码段交给真正的 CodeBlock 渲染。
  *
- * 引用块里的答案已经被引号剥过，但兼容仍带 `>` 的写法；模型写出来的字面量 `\n` 也先还原。
+ * 引用块里的答案已经被引号剥过，但兼容仍带 `>` 的写法。
+ *
+ * [repairNl] 控制要不要把字面量 `\n` 还原成换行：讲义正文里那是模型写坏的换行，
+ * 但问答的答案里 `\n` 常常就是答案本身（例如讲 `print` 的 end 参数），必须原样印出来。
  */
-internal fun splitAnswerParts(raw: String): List<AnswerPart> {
-    val lines = repairNewlines(raw).replace("\r\n", "\n").lines()
+internal fun splitAnswerParts(raw: String, repairNl: Boolean = true): List<AnswerPart> {
+    val source = if (repairNl) repairNewlines(raw) else raw
+    val lines = source.replace("\r\n", "\n").lines()
     val out = mutableListOf<AnswerPart>()
     val text = StringBuilder()
     val code = StringBuilder()
@@ -404,8 +408,8 @@ private fun quizTextOf(node: MdNode): String? = when (node) {
     else -> null
 }
 
-fun inlineMarkdown(source: String, skin: Skin): AnnotatedString {
-    val text = inlineTokens(source)
+fun inlineMarkdown(source: String, skin: Skin, repairNl: Boolean = true): AnnotatedString {
+    val text = inlineTokens(source, repairNl)
     val out = AnnotatedString.Builder()
     var bold = false
     var i = 0
@@ -522,7 +526,8 @@ fun inlineMarkdown(source: String, skin: Skin): AnnotatedString {
  * 也不跑 [repairNewlines]（`'\n'` 写在反引号里就是两个字符的反斜杠 n）。
  * 否则 `int **pp` 的 `**` 会变成粗体开关，一个落单就串到段尾，代码本身也被吃掉。
  */
-internal fun inlineTokens(source: String): String {
+internal fun inlineTokens(source: String, repairNl: Boolean = true): String {
+    fun plain(text: String): String = if (repairNl) repairNewlines(text) else text
     val out = StringBuilder(source.length + 8)
     var i = 0
     while (i < source.length) {
@@ -530,10 +535,10 @@ internal fun inlineTokens(source: String): String {
         val close = if (tick >= 0) source.indexOf('`', tick + 1) else -1
         if (tick < 0 || close < 0) {
             // 没有配对的 ` 就当普通字符，照常处理剩下的正文
-            out.append(escapeInline(repairNewlines(source.substring(i))))
+            out.append(escapeInline(plain(source.substring(i))))
             break
         }
-        out.append(escapeInline(repairNewlines(source.substring(i, tick))))
+        out.append(escapeInline(plain(source.substring(i, tick))))
         out.append('\u0002').append(source, tick + 1, close).append('\u0002')
         i = close + 1
     }
@@ -1675,7 +1680,8 @@ private fun QuizCard(node: MdNode.Quiz, skin: Skin) {
         animationSpec = tween(140),
     )
     val interaction = remember { MutableInteractionSource() }
-    val parts = remember(node.answer) { splitAnswerParts(node.answer) }
+    // 答案是教材原文，`\n` 是讲转义时写的字面量，不当换行处理。
+    val parts = remember(node.answer) { splitAnswerParts(node.answer, repairNl = false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             Text(
@@ -1721,7 +1727,7 @@ private fun QuizCard(node: MdNode.Quiz, skin: Skin) {
                             .padding(horizontal = 13.dp, vertical = 10.dp)
                     ) {
                         Text(
-                            text = inlineMarkdown(part.source, skin),
+                            text = inlineMarkdown(part.source, skin, repairNl = false),
                             fontSize = skin.bodySize * 0.97f,
                             lineHeight = skin.bodyLine,
                             color = skin.text,

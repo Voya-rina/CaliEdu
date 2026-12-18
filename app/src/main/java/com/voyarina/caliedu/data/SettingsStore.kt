@@ -144,18 +144,34 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 /** 答对后自动翻到下一题的等待时长；0 表示不自动翻。 */
 object AutoNext {
+    /** 档位里的自定义标记。真正存下来的是秒数换算的毫秒，不会存这个哨兵。 */
+    const val CUSTOM = -1L
+    const val MIN_CUSTOM_MS = 1000L
+    const val MAX_CUSTOM_MS = 60000L
+
     val OPTIONS: List<Pair<Long, String>> = listOf(
         0L to "关闭",
         1000L to "1 秒",
         2000L to "2 秒",
-        3000L to "3 秒",
-        5000L to "5 秒",
+        CUSTOM to "自定义",
     )
     const val DEFAULT = 2000L
 
-    fun of(ms: Long): Long = OPTIONS.firstOrNull { it.first == ms }?.first ?: DEFAULT
-    fun label(ms: Long): String = OPTIONS.firstOrNull { it.first == ms }?.second ?: OPTIONS.first { it.first == DEFAULT }.second
-    fun indexOf(ms: Long): Int = OPTIONS.indexOfFirst { it.first == of(ms) }.coerceAtLeast(0)
+    /** 预设档原样返回；自定义毫秒落在范围内也保留，越界或哨兵退回默认。 */
+    fun of(ms: Long): Long = when (ms) {
+        0L, 1000L, 2000L -> ms
+        in MIN_CUSTOM_MS..MAX_CUSTOM_MS -> ms
+        else -> DEFAULT
+    }
+
+    fun isPreset(ms: Long): Boolean = ms == 0L || ms == 1000L || ms == 2000L
+
+    fun label(ms: Long): String =
+        OPTIONS.firstOrNull { it.first == ms }?.second ?: "${ms / 1000} 秒"
+
+    fun indexOf(ms: Long): Int = OPTIONS.indexOfFirst { it.first == ms }.let {
+        if (it >= 0) it else OPTIONS.lastIndex
+    }
 }
 
 class SettingsStore(private val context: Context) {

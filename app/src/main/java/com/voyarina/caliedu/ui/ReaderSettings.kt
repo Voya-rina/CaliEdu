@@ -3,6 +3,7 @@ package com.voyarina.caliedu.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,30 +15,38 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.voyarina.caliedu.data.AutoNext
 
 /** 设置 → 阅读器与答题器：把 md 阅读器和答题器各自的开关集中在一处。 */
 @Composable
 fun ReaderSettingsScreen(
-    scale: Float,
     readingBar: Boolean,
     quizBar: Boolean,
     autoNextMs: Long,
-    onScale: (Float) -> Unit,
-    onScaleCommit: () -> Unit,
     onReadingBar: (Boolean) -> Unit,
     onQuizBar: (Boolean) -> Unit,
     onAutoNext: (Long) -> Unit,
@@ -57,12 +66,8 @@ fun ReaderSettingsScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
         ) {
-            Spacer(Modifier.height(14.dp))
-            Group("字号")
-            ScaleCard(scale = scale, onChange = onScale, onCommit = onScaleCommit)
-
             Spacer(Modifier.height(20.dp))
-            Group("md 阅读器")
+            Group("阅读器")
             ToggleRow(
                 icon = Icons.AutoMirrored.Rounded.MenuBook,
                 title = "顶栏显示通读开关",
@@ -108,10 +113,79 @@ private fun AutoNextCard(value: Long, onPick: (Long) -> Unit) {
             Text(AutoNext.label(value), fontSize = skin.fs(12.5f), color = skin.sub)
         }
         Spacer(Modifier.height(10.dp))
-        SegmentedRow(
-            options = AutoNext.OPTIONS.map { it.second },
-            selected = AutoNext.indexOf(value),
-            onSelect = { onPick(AutoNext.OPTIONS[it].first) },
+        AutoNextPicker(value = value, onPick = onPick)
+    }
+}
+
+/**
+ * 「答对后自动跳转」的档位：预设之外开一个输入框让用户填秒数。
+ * 两处设置面板共用同一套，免得自定义逻辑各写一遍。
+ */
+@Composable
+internal fun AutoNextPicker(value: Long, onPick: (Long) -> Unit) {
+    val skin = LocalSkin.current
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+
+    SegmentedRow(
+        options = AutoNext.OPTIONS.map { it.second },
+        selected = AutoNext.indexOf(value),
+        onSelect = { index ->
+            val ms = AutoNext.OPTIONS[index].first
+            if (ms == AutoNext.CUSTOM) {
+                draft = if (AutoNext.isPreset(value)) "" else (value / 1000).toString()
+                editing = true
+            } else {
+                onPick(ms)
+            }
+        },
+    )
+
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            containerColor = skin.surface,
+            shape = RoundedCornerShape(skin.radiusCard),
+            title = {
+                Text("自定义跳转时间", fontSize = skin.fs(15.5f), fontWeight = FontWeight.Medium, color = skin.text)
+            },
+            text = {
+                Column {
+                    Text("1 ~ 60 秒", fontSize = skin.fs(12f), color = skin.sub)
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(skin.codeBg, RoundedCornerShape(skin.radiusChoice))
+                            .border(0.5.dp, skin.line, RoundedCornerShape(skin.radiusChoice))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            BasicTextField(
+                                value = draft,
+                                onValueChange = { input -> draft = input.filter { it.isDigit() }.take(2) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                textStyle = TextStyle(fontSize = skin.bodySize, color = skin.text),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text("秒", fontSize = skin.smallSize, color = skin.sub)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val seconds = draft.toIntOrNull()
+                    if (seconds != null && seconds in 1..60) {
+                        onPick(seconds * 1000L)
+                        editing = false
+                    }
+                }) { Text("确定", color = skin.accentDeep) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editing = false }) { Text("取消", color = skin.sub) }
+            },
         )
     }
 }
@@ -150,9 +224,5 @@ internal fun SheetAutoNextRow(value: Long, onPick: (Long) -> Unit) {
         Text(AutoNext.label(value), fontSize = skin.fs(12f), color = skin.accentDeep)
     }
     Spacer(Modifier.height(8.dp))
-    SegmentedRow(
-        options = AutoNext.OPTIONS.map { it.second },
-        selected = AutoNext.indexOf(value),
-        onSelect = { onPick(AutoNext.OPTIONS[it].first) },
-    )
+    AutoNextPicker(value = value, onPick = onPick)
 }

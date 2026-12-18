@@ -243,12 +243,9 @@ fun CaliEduApp(
                             )
 
                             Screen.READER -> ReaderSettingsScreen(
-                                scale = state.textScale,
                                 readingBar = state.readingBar,
                                 quizBar = state.quizBar,
                                 autoNextMs = state.autoNextMs,
-                                onScale = vm::setTextScale,
-                                onScaleCommit = vm::commitTextScale,
                                 onReadingBar = vm::setReadingBar,
                                 onQuizBar = vm::setQuizBar,
                                 onAutoNext = vm::setAutoNext,
