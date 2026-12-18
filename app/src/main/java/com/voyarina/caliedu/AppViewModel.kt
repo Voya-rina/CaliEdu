@@ -26,6 +26,7 @@ import com.voyarina.caliedu.core.Subject
 import com.voyarina.caliedu.core.Track
 import com.voyarina.caliedu.core.TrackDetector
 import com.voyarina.caliedu.core.Verdict
+import com.voyarina.caliedu.data.AutoNext
 import com.voyarina.caliedu.data.ChannelMode
 import com.voyarina.caliedu.data.DockItem
 import com.voyarina.caliedu.data.LessonRecord
@@ -76,13 +77,18 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
-enum class Screen { RECORDS, SETTINGS, STYLE, MODEL, TERMINAL, DOCK, LIBRARY, QUIZ, LESSON, PLAY, REVIEW }
+enum class Screen { RECORDS, SETTINGS, STYLE, MODEL, TERMINAL, DOCK, READER, LIBRARY, QUIZ, LESSON, PLAY, REVIEW }
 
 /** 一轮刷题里某道题的作答记录。 */
+@Serializable
 data class QuizRecord(val response: String, val correct: Boolean)
 
 /**
@@ -90,6 +96,7 @@ data class QuizRecord(val response: String, val correct: Boolean)
  * 不因为误触返回键就把刚做的几十道清掉。
  */
 @Immutable
+@Serializable
 data class QuizSession(
     val key: String = "",
     val title: String = "",
@@ -236,6 +243,10 @@ data class UiState(
     val readingAt: Int = -1,
     /** 顶栏要不要直接放一个通读/单步切换：默认收在齿轮里。 */
     val readingBar: Boolean = false,
+    /** 答题器顶栏要不要直接放速读开关；默认显示。 */
+    val quizBar: Boolean = true,
+    /** 答对后自动翻到下一题的等待毫秒数；0 = 不自动翻。 */
+    val autoNextMs: Long = AutoNext.DEFAULT,
     /** 记录页顶部那张汇总卡（几门课、答对几题）要不要显示。 */
     val statsStrip: Boolean = true,
     /** 首页「最近」按条数或按时间二选一，存的是 RecentLimit 的 key。 */
@@ -385,6 +396,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             store.readingBarFlow.collect { saved -> state = state.copy(readingBar = saved) }
         }
         viewModelScope.launch {
+            store.quizBarFlow.collect { saved -> state = state.copy(quizBar = saved) }
+        }
+        viewModelScope.launch {
+            store.autoNextFlow.collect { saved -> state = state.copy(autoNextMs = saved) }
+        }
+        viewModelScope.launch {
             store.statsFlow.collect { saved -> state = state.copy(statsStrip = saved) }
         }
         viewModelScope.launch {
@@ -411,6 +428,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             store.wrongBookFlow.collect { saved -> state = state.copy(wrongBook = saved) }
+        }
+        // 上次没做完的刷题轮次接回来：进度、已答、每道题的作答都跟着回来。
+        viewModelScope.launch {
+            val saved = store.quizSessionsFlow.first()
+            if (saved.isNotEmpty() && state.quizSessions.isEmpty()) {
+                state = state.copy(quizSessions = saved.map { it.copy(autoNext = false, selected = "") })
+            }
         }
         viewModelScope.launch {
             broker.pending.collect { pending -> state = state.copy(relay = pending) }
@@ -458,6 +482,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setReadingBar(on: Boolean) {
         state = state.copy(readingBar = on)
         viewModelScope.launch { store.saveReadingBar(on) }
+    }
+
+    fun setQuizBar(on: Boolean) {
+        state = state.copy(quizBar = on)
+        viewModelScope.launch { store.saveQuizBar(on) }
+    }
+
+    fun setAutoNext(ms: Long) {
+        val value = AutoNext.of(ms)
+        state = state.copy(autoNextMs = value)
+        viewModelScope.launch { store.saveAutoNext(value) }
     }
 
     fun setStatsStrip(on: Boolean) {
@@ -623,7 +658,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             true
         }
 
-        Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.DOCK -> {
+        Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.DOCK, Screen.READER -> {
             state = state.copy(screen = Screen.SETTINGS)
             true
         }
@@ -1038,6 +1073,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 activeQuizKey = key,
                 quizSessions = sessions,
             )
+            saveSessions()
         }
     }
 
@@ -1048,6 +1084,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         state = state.copy(
             quizSessions = state.quizSessions.map { if (it.key == session.key) session else it }
         )
+        saveSessions()
+    }
+
+    /** 刷题进度落盘：只存没做完的轮次，重启后接着刷。 */
+    private fun saveSessions() {
+        val keep = state.quizSessions.filterNot { it.finished }
+        viewModelScope.launch { runCatching { store.saveQuizSessions(keep) } }
     }
 
     private fun recordAnswer(session: QuizSession, response: String, correct: Boolean) {
@@ -1227,6 +1270,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             quizSessions = state.quizSessions.filterNot { it.key == s.key || it.finished } + next,
             activeQuizKey = next.key,
         )
+        saveSessions()
     }
 
     // ---------------------------------------------------------------- 错题本
@@ -1279,6 +1323,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             activeQuizKey = key,
             quizSessions = sessions,
         )
+        saveSessions()
     }
 
     fun removeWrong(key: String) {
@@ -1293,6 +1338,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             wrongBook = book,
             quizSessions = state.quizSessions.filterNot { (it.source.startsWith("wrongbook") || it.source.startsWith("wrongset")) && !it.finished },
         )
+        saveSessions()
         viewModelScope.launch { runCatching { store.saveWrongBook(book) } }
         toast("错题本已清空")
     }
@@ -1302,6 +1348,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = activeSession()
         val keep = if (s == null || s.finished) state.quizSessions.filterNot { it.key == state.activeQuizKey } else state.quizSessions
         state = state.copy(screen = Screen.LIBRARY, libraryTab = 1, activeQuizKey = "", quizSessions = keep)
+        saveSessions()
     }
 
     fun quizClose() {
@@ -1311,6 +1358,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             activeQuizKey = "",
             quizSessions = state.quizSessions.filterNot { it.key == state.activeQuizKey },
         )
+        saveSessions()
     }
 
     fun quizContinue(key: String) {
@@ -1323,6 +1371,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             quizSessions = state.quizSessions.filterNot { it.key == key },
             activeQuizKey = if (state.activeQuizKey == key) "" else state.activeQuizKey,
         )
+        saveSessions()
     }
 
     fun quizDiscard() {
@@ -2702,6 +2751,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // A4 版式：手机版（100×178mm）交给打印机会被缩到左上角，一页挤不了几行。
         val text = LessonDoc.html(plan, state.contents, mobile = false)
         return writeFile(safeName(plan.title) + ".html", text)
+    }
+
+    /** 当前这轮刷题的答题记录，整成一份 Markdown；没有打开的轮次时返回 null。 */
+    fun quizRecordMarkdown(): String? {
+        val s = activeSession() ?: return null
+        return buildString {
+            appendLine("# ${s.title.ifBlank { "刷题记录" }}")
+            appendLine()
+            appendLine("- 共 ${s.total} 题，已答 ${s.answered} 题，答对 ${s.correctCount} 题")
+            appendLine("- 导出时间：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())}")
+            s.questions.forEachIndexed { i, q ->
+                val rec = s.answerAt(i)
+                appendLine()
+                appendLine("## ${i + 1}. ${q.type.label}")
+                appendLine()
+                appendLine(q.stem)
+                if (q.options.isNotEmpty()) {
+                    appendLine()
+                    q.options.forEach { appendLine("${it.key}. ${it.text}") }
+                }
+                appendLine()
+                appendLine("- 我的答案：${rec?.response?.takeIf { it.isNotBlank() } ?: "未答"}")
+                appendLine("- 正确答案：${q.answer}")
+                if (rec != null) appendLine("- 结果：${if (rec.correct) "答对" else "答错"}")
+                if (q.analysis.isNotBlank()) appendLine("- 解析：${q.analysis.trim().replace("\n", "  \n  ")}")
+            }
+        }
+    }
+
+    fun exportQuizRecord(): File? {
+        val s = activeSession() ?: return null
+        val text = quizRecordMarkdown() ?: return null
+        return writeFile(safeName(s.title) + "_学习记录.md", text)
     }
 
     private fun writeFile(name: String, text: String): File? {

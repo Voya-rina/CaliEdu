@@ -73,7 +73,7 @@ fun SettingsHome(
     onTerminal: () -> Unit,
     onScale: (Float) -> Unit,
     onScaleCommit: () -> Unit,
-    onReadingBar: (Boolean) -> Unit,
+    onReaders: () -> Unit,
     onStats: (Boolean) -> Unit,
     onRecentRule: (String) -> Unit,
     onDock: () -> Unit,
@@ -93,11 +93,8 @@ fun SettingsHome(
             .background(skin.bg)
             .padding(horizontal = 22.dp)
     ) {
-        Spacer(Modifier.height(14.dp))
-        Text("设置", fontSize = (skin.heroSize.value * 0.72f).sp, fontWeight = FontWeight.Bold, color = skin.text)
-
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(6.dp))
             Group("外观")
             SettingRow(
                 icon = Icons.Rounded.Palette,
@@ -112,11 +109,11 @@ fun SettingsHome(
                 onCommit = onScaleCommit,
             )
             Spacer(Modifier.height(8.dp))
-            ToggleRow(
+            SettingRow(
                 icon = Icons.AutoMirrored.Rounded.MenuBook,
-                title = "顶栏显示通读开关",
-                checked = state.readingBar,
-                onToggle = onReadingBar,
+                title = "阅读器与答题器",
+                trailing = "字号 · 顶栏开关 · 自动跳转",
+                onClick = onReaders,
             )
 
             Spacer(Modifier.height(20.dp))
@@ -172,7 +169,7 @@ fun SettingsHome(
 }
 
 @Composable
-private fun Group(label: String) {
+internal fun Group(label: String) {
     val skin = LocalSkin.current
     Text(
         label,
@@ -227,7 +224,7 @@ private fun SettingRow(
 }
 
 @Composable
-private fun ToggleRow(
+internal fun ToggleRow(
     icon: ImageVector,
     title: String,
     checked: Boolean,
@@ -318,7 +315,7 @@ private fun RecentRuleRow(rule: String, onPick: (String) -> Unit) {
 
 /** 字号放在设置首页直接拖，拖完松手才写盘。刻度与阅读器共用 [TextScale]。 */
 @Composable
-private fun ScaleCard(scale: Float, onChange: (Float) -> Unit, onCommit: () -> Unit) {
+internal fun ScaleCard(scale: Float, onChange: (Float) -> Unit, onCommit: () -> Unit) {
     val skin = LocalSkin.current
     val shape = RoundedCornerShape(skin.radiusCard)
     Column(

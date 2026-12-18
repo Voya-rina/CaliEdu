@@ -72,13 +72,19 @@ import com.voyarina.caliedu.ui.CaliTheme
 import com.voyarina.caliedu.ui.ExportKind
 import com.voyarina.caliedu.ui.Exporter
 import com.voyarina.caliedu.ui.LessonScreen
+import com.voyarina.caliedu.ui.LibraryHeader
+import com.voyarina.caliedu.ui.LibraryHeaderState
 import com.voyarina.caliedu.ui.LibraryScreen
 import com.voyarina.caliedu.ui.LocalSkin
 import com.voyarina.caliedu.ui.ModelScreen
 import com.voyarina.caliedu.ui.PlayScreen
 import com.voyarina.caliedu.ui.QuizScreen
+import com.voyarina.caliedu.ui.ReaderSettingsScreen
+import com.voyarina.caliedu.ui.RootBar
 import com.voyarina.caliedu.ui.DockBar
 import com.voyarina.caliedu.ui.DockScreen
+import com.voyarina.caliedu.ui.RecordsHeader
+import com.voyarina.caliedu.ui.RecordsHeaderState
 import com.voyarina.caliedu.ui.RecordsScreen
 import com.voyarina.caliedu.ui.RelayScreen
 import com.voyarina.caliedu.ui.ReviewScreen
@@ -115,6 +121,8 @@ fun CaliEduApp(
     }
     CaliTheme(state.style, dark, state.textScale) {
         val skin = LocalSkin.current
+        val recordsHeader = remember { RecordsHeaderState() }
+        val libraryHeader = remember { LibraryHeaderState() }
         val isRoot = state.screen == Screen.RECORDS ||
             state.screen == Screen.LIBRARY || state.screen == Screen.SETTINGS
         val visibleDock = remember(state.dockOrder, state.dockHidden) {
@@ -135,7 +143,6 @@ fun CaliEduApp(
             initialPage = dockIndex,
             pageCount = { visibleDock.size.coerceAtLeast(1) },
         )
-        val bothLibraryVisible = "reading" !in state.dockHidden && "quiz" !in state.dockHidden
         val relay = state.relay
 
         // 加载浮层盖着的时候，返回键先当作「取消」——否则会直接把 App 退掉，
@@ -180,6 +187,16 @@ fun CaliEduApp(
                 .background(skin.bg)
                 .windowInsetsPadding(WindowInsets.systemBars)
         ) {
+            if (isRoot) {
+                val headerItem = DockItem.of(currentDockKey) ?: visibleDock.first()
+                RootHeader(
+                    item = headerItem,
+                    state = state,
+                    vm = vm,
+                    recordsHeader = recordsHeader,
+                    libraryHeader = libraryHeader,
+                )
+            }
             Box(Modifier.weight(1f)) {
                 if (isRoot) {
                     HorizontalPager(
@@ -189,7 +206,13 @@ fun CaliEduApp(
                         pageSpacing = 0.dp,
                     ) { page ->
                         val item = visibleDock.getOrNull(page) ?: DockItem.RECORDS
-                        RootPage(item = item, state = state, vm = vm, bothLibrary = bothLibraryVisible)
+                        RootPage(
+                            item = item,
+                            state = state,
+                            vm = vm,
+                            recordsHeader = recordsHeader,
+                            libraryHeader = libraryHeader,
+                        )
                     }
                 } else {
                     // 二级页从右侧推进来，回退还出去；同级之间只淡入淡出。
@@ -219,6 +242,19 @@ fun CaliEduApp(
                                 onBack = { vm.back() },
                             )
 
+                            Screen.READER -> ReaderSettingsScreen(
+                                scale = state.textScale,
+                                readingBar = state.readingBar,
+                                quizBar = state.quizBar,
+                                autoNextMs = state.autoNextMs,
+                                onScale = vm::setTextScale,
+                                onScaleCommit = vm::commitTextScale,
+                                onReadingBar = vm::setReadingBar,
+                                onQuizBar = vm::setQuizBar,
+                                onAutoNext = vm::setAutoNext,
+                                onBack = { vm.back() },
+                            )
+
                             Screen.STYLE -> StyleScreen(
                                 style = state.style,
                                 dark = dark,
@@ -239,6 +275,25 @@ fun CaliEduApp(
 
                             Screen.QUIZ -> QuizScreen(
                                 session = state.quiz,
+                                textScale = state.textScale,
+                                autoNextMs = state.autoNextMs,
+                                quizBar = state.quizBar,
+                                onScale = vm::setTextScale,
+                                onScaleCommit = vm::commitTextScale,
+                                onQuizBar = vm::setQuizBar,
+                                onAutoNext = vm::setAutoNext,
+                                onExportRecord = {
+                                    vm.exportQuizRecord()?.let {
+                                        runCatching { Exporter.share(context, it, "text/markdown") }
+                                            .onFailure { e -> vm.toast("导出失败：${e.message}") }
+                                    }
+                                },
+                                onCopyRecord = {
+                                    vm.quizRecordMarkdown()?.let {
+                                        copyToClipboard(context, it)
+                                        vm.toast("学习记录已复制")
+                                    }
+                                },
                                 onSelect = vm::quizSelect,
                                 onSubmit = vm::quizSubmit,
                                 onReveal = vm::quizReveal,
@@ -276,6 +331,7 @@ fun CaliEduApp(
                                 onAskSend = vm::sendAsk,
                                 onScale = vm::setTextScale,
                                 onScaleCommit = vm::commitTextScale,
+                                onReadingBar = vm::setReadingBar,
                                 onReadAt = vm::noteReadingAt,
                                 onRecategorize = { major -> vm.setCategory(state.recordId, major) },
                                 onSectionMark = vm::setSectionMark,
@@ -355,19 +411,54 @@ fun CaliEduApp(
     }
 }
 
+/** 固定在顶部的根页面标题栏：左右滑根分页时它不动。 */
+@Composable
+private fun RootHeader(
+    item: DockItem,
+    state: UiState,
+    vm: AppViewModel,
+    recordsHeader: RecordsHeaderState,
+    libraryHeader: LibraryHeaderState,
+) {
+    when (item) {
+        DockItem.RECORDS -> RecordsHeader(
+            state = recordsHeader,
+            hasRecords = remember(state.records) { state.records.any { !it.isDoc } },
+            tab = state.recordsTab,
+        )
+
+        DockItem.READING, DockItem.QUIZ -> LibraryHeader(
+            state = libraryHeader,
+            libraryTab = if (item == DockItem.QUIZ) 1 else 0,
+            busy = state.libraryBusy,
+            quizBusy = state.quizBusy,
+            onImport = vm::importFolder,
+            onAddFiles = vm::addFiles,
+            onQuizAddFolder = vm::importQuizFolder,
+            onRescan = vm::rescanFolder,
+            onQuizRescan = vm::rescanQuiz,
+            onToast = vm::toast,
+        )
+
+        DockItem.SETTINGS -> RootBar("设置")
+    }
+}
+
 /** 根分页的一页：记录 / 资料-阅读 / 资料-答题 / 设置。 */
 @Composable
 private fun RootPage(
     item: DockItem,
     state: UiState,
     vm: AppViewModel,
-    bothLibrary: Boolean,
+    recordsHeader: RecordsHeaderState,
+    libraryHeader: LibraryHeaderState,
 ) {
     when (item) {
         DockItem.RECORDS -> RecordsScreen(
             // 讲义归资料页：记录是做题的地方，混着几十节只读内容会让统计和筛选失真。
             // remember 挡住重复计算：state.records 引用一变这里就重算，下游 6 个 remember 都盯着它。
             records = remember(state.records) { state.records.filterNot { it.isDoc } },
+            header = recordsHeader,
             input = vm.input,
             onInput = vm::onInput,
             onStartTrack = vm::start,
@@ -395,7 +486,7 @@ private fun RootPage(
             onModel = { vm.go(Screen.MODEL) },
             onScale = vm::setTextScale,
             onScaleCommit = vm::commitTextScale,
-            onReadingBar = vm::setReadingBar,
+            onReaders = { vm.go(Screen.READER) },
             onStats = vm::setStatsStrip,
             onRecentRule = vm::setRecentRule,
             onDock = { vm.go(Screen.DOCK) },
@@ -407,13 +498,9 @@ private fun RootPage(
             docs = remember(state.records) { state.records.filter { it.isDoc }.sortedByDescending { it.updatedAt } },
             busy = state.libraryBusy,
             libraryTab = if (item == DockItem.QUIZ) 1 else 0,
-            showSwitcher = bothLibrary,
+            header = libraryHeader,
             sectionsOpen = state.libSections,
             onToggleSection = { key, open -> vm.toggleLibSection(key, open) },
-            onTab = vm::setLibraryTab,
-            onImport = vm::importFolder,
-            onAddFiles = vm::addFiles,
-            onRescan = vm::rescanFolder,
             onRemoveFolder = vm::removeFolder,
             onUse = { item2, start, pages -> vm.useFile(item2, start, pages) },
             onDoc = vm::openAsDoc,
@@ -426,8 +513,6 @@ private fun RootPage(
             quizBusy = state.quizBusy,
             quizSessions = state.quizSessions,
             wrongBook = state.wrongBook,
-            onQuizAddFolder = vm::importQuizFolder,
-            onQuizRescan = vm::rescanQuiz,
             onQuizRemoveFolder = vm::removeQuizFolder,
             onQuizStartFile = vm::startQuizFile,
             onQuizStartGroup = vm::startQuizGroup,
@@ -439,7 +524,7 @@ private fun RootPage(
 /** 页面层级：同级淡入淡出，跨级左右滑。 */
 private fun depthOf(screen: Screen): Int = when (screen) {
     Screen.RECORDS, Screen.LIBRARY, Screen.SETTINGS -> 0
-    Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.DOCK, Screen.REVIEW, Screen.QUIZ -> 1
+    Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.DOCK, Screen.READER, Screen.REVIEW, Screen.QUIZ -> 1
     Screen.LESSON, Screen.PLAY -> 2
 }
 

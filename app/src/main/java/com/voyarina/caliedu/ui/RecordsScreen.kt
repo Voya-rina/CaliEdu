@@ -52,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,9 +83,62 @@ import com.voyarina.caliedu.data.StudyStats
 
 private data class MistakeRow(val record: LessonRecord, val mistake: Mistake)
 
+@Stable
+class RecordsHeaderState {
+    var managing by mutableStateOf(false)
+    var searching by mutableStateOf(false)
+    var query by mutableStateOf("")
+    var sampleOpen by mutableStateOf(false)
+    var confirmClear by mutableStateOf(false)
+    var confirmClearMistakes by mutableStateOf(false)
+}
+
+/** 固定在顶部的「记录」栏：输入框在它下面，左右滑页面时它不动。 */
+@Composable
+fun RecordsHeader(state: RecordsHeaderState, hasRecords: Boolean, tab: Int) {
+    val skin = LocalSkin.current
+    RootBar("记录") {
+        if (hasRecords) {
+            if (state.managing) {
+                HeaderIcon(
+                    Icons.Rounded.DeleteOutline,
+                    skin.wrong,
+                    skin.wrongSoft,
+                    if (tab == 1) "清空错题" else "清空记录",
+                ) {
+                    if (tab == 1) state.confirmClearMistakes = true else state.confirmClear = true
+                }
+                Spacer(Modifier.width(6.dp))
+                HeaderIcon(Icons.Rounded.Check, skin.accent, skin.accentSoft, "退出管理") {
+                    state.managing = false
+                }
+            } else {
+                HeaderIcon(Icons.Rounded.AutoAwesome, skin.accent, skin.accentSoft, "示例") {
+                    state.sampleOpen = true
+                }
+                Spacer(Modifier.width(6.dp))
+                HeaderIcon(
+                    if (state.searching) Icons.Rounded.Close else Icons.Rounded.Search,
+                    skin.sub,
+                    skin.codeBg,
+                    if (state.searching) "收起搜索" else "搜索",
+                ) {
+                    state.searching = !state.searching
+                    if (!state.searching) state.query = ""
+                }
+                Spacer(Modifier.width(6.dp))
+                HeaderIcon(Icons.Rounded.Edit, skin.sub, skin.codeBg, "管理") {
+                    state.managing = true
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun RecordsScreen(
     records: List<LessonRecord>,
+    header: RecordsHeaderState,
     input: String,
     onInput: (String) -> Unit,
     onStartTrack: (Track) -> Unit,
@@ -107,14 +161,8 @@ fun RecordsScreen(
 ) {
     val skin = LocalSkin.current
     var composerFocused by remember { mutableStateOf(false) }
-    var managing by remember { mutableStateOf(false) }
-    var confirmClear by remember { mutableStateOf(false) }
-    var confirmClearMistakes by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<LessonRecord?>(null) }
     var pendingCategory by remember { mutableStateOf<LessonRecord?>(null) }
-    var searching by remember { mutableStateOf(false) }
-    var sampleOpen by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
 
     // 统计里带着「该复习几条」和连续天数，两个都跟当前时间有关。
@@ -143,7 +191,7 @@ fun RecordsScreen(
         records.flatMap { record -> record.mistakes.map { MistakeRow(record, it) } }
             .sortedWith(compareBy<MistakeRow> { it.mistake.fixed }.thenByDescending { it.mistake.at })
     }
-    val q = query.trim()
+    val q = header.query.trim()
     val shown = remember(records, filter, q) {
         records.filter { record ->
             inCategory(record, filter) && matchesQuery(record, q)
@@ -159,14 +207,14 @@ fun RecordsScreen(
         }
     }
 
-    LaunchedEffect(searching) { if (searching) runCatching { searchFocus.requestFocus() } }
+    LaunchedEffect(header.searching) { if (header.searching) runCatching { searchFocus.requestFocus() } }
     // 把最后一条删掉之后，管理和搜索都该退出去：
     // 记录为空时右上角没有图标，搜索框会变成一个关不掉的输入框。
     LaunchedEffect(records.isEmpty()) {
         if (records.isEmpty()) {
-            managing = false
-            searching = false
-            query = ""
+            header.managing = false
+            header.searching = false
+            header.query = ""
         }
     }
 
@@ -178,47 +226,7 @@ fun RecordsScreen(
             .imePadding()
             .padding(horizontal = 22.dp)
     ) {
-        Spacer(Modifier.height(14.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("记录", fontSize = skin.fs(20f), fontWeight = FontWeight.Bold, color = skin.text)
-            Spacer(Modifier.weight(1f))
-            if (records.isNotEmpty()) {
-                if (managing) {
-                    // 管理模式下的垃圾桶跟着当前页走：在错题页清错题，别把整门课连根拔掉。
-                    HeaderIcon(
-                        Icons.Rounded.DeleteOutline,
-                        skin.wrong,
-                        skin.wrongSoft,
-                        if (tab == 1) "清空错题" else "清空记录",
-                    ) {
-                        if (tab == 1) confirmClearMistakes = true else confirmClear = true
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    HeaderIcon(Icons.Rounded.Check, skin.accent, skin.accentSoft, "退出管理") {
-                        managing = false
-                    }
-                } else {
-                    HeaderIcon(Icons.Rounded.AutoAwesome, skin.accent, skin.accentSoft, "示例") {
-                        sampleOpen = true
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    HeaderIcon(
-                        if (searching) Icons.Rounded.Close else Icons.Rounded.Search,
-                        skin.sub,
-                        skin.codeBg,
-                        if (searching) "收起搜索" else "搜索",
-                    ) {
-                        searching = !searching
-                        if (!searching) query = ""
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    HeaderIcon(Icons.Rounded.Edit, skin.sub, skin.codeBg, "管理") {
-                        managing = true
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(6.dp))
         QuestionComposer(
             modifier = if (composerFocused) {
                 Modifier.weight(1f).fillMaxWidth()
@@ -234,19 +242,19 @@ fun RecordsScreen(
         )
         if (!composerFocused) {
         Column(Modifier.weight(1f)) {
-        if (searching) {
+        if (header.searching) {
             Spacer(Modifier.height(10.dp))
             SearchField(
-                query = query,
-                onChange = { query = it },
-                onClear = { query = "" },
+                query = header.query,
+                onChange = { header.query = it },
+                onClear = { header.query = "" },
                 focus = searchFocus,
             )
         }
 
-        if (records.isEmpty() && !searching) {
+        if (records.isEmpty() && !header.searching) {
             Spacer(Modifier.height(12.dp))
-            SampleEntry { sampleOpen = true }
+            SampleEntry { header.sampleOpen = true }
         }
 
         if (records.isNotEmpty()) {
@@ -291,7 +299,7 @@ fun RecordsScreen(
             ) {
                 Text(
                     when {
-                        query.isNotBlank() -> "没有匹配「$query」的错题。"
+                        header.query.isNotBlank() -> "没有匹配「$header.query」的错题。"
                         filter.isNotBlank() -> "「$filter」下面没有错题。"
                         else -> "还没有错题。答错会自动收在这里。"
                     },
@@ -307,7 +315,7 @@ fun RecordsScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         when {
-                            query.isNotBlank() -> "没有匹配「$query」的课。"
+                            header.query.isNotBlank() -> "没有匹配「$header.query」的课。"
                             else -> "「$filter」下面还没有课。"
                         },
                         fontSize = skin.smallSize,
@@ -322,7 +330,7 @@ fun RecordsScreen(
                             .clip(RoundedCornerShape(100.dp))
                             .background(skin.accentSoft)
                             .clickable {
-                                query = ""
+                                header.query = ""
                                 onFilter("")
                             }
                             .padding(horizontal = 13.dp, vertical = 7.dp),
@@ -345,7 +353,7 @@ fun RecordsScreen(
                     MistakeCard(
                         row = row,
                         onTag = onFilter,
-                        showDelete = managing,
+                        showDelete = header.managing,
                         onDelete = { onDeleteMistake(row.record.id, row.mistake) },
                         onClick = { onOpenMistake(row.record, row.mistake.step) },
                     )
@@ -360,7 +368,7 @@ fun RecordsScreen(
                 items(shown, key = { it.id }) { record ->
                     RecordCard(
                         record = record,
-                        showDelete = managing,
+                        showDelete = header.managing,
                         onTag = onFilter,
                         onOpen = { onOpen(record) },
                         onLongPress = { pendingCategory = record },
@@ -375,43 +383,43 @@ fun RecordsScreen(
         }
     }
 
-    if (sampleOpen) {
+    if (header.sampleOpen) {
         SampleSheet(
             onPick = { which ->
-                sampleOpen = false
+                header.sampleOpen = false
                 when (which) {
                     0 -> onSample(Track.CODE)
                     1 -> onSample(Track.MATH)
                     else -> onDocSample()
                 }
             },
-            onDismiss = { sampleOpen = false },
+            onDismiss = { header.sampleOpen = false },
         )
     }
 
-    if (confirmClear) {
+    if (header.confirmClear) {
         ConfirmDialog(
             title = "清空所有记录",
             message = "课程、错题本、答题统计会一起删掉，删完找不回来。",
             confirmText = "全部清空",
             onConfirm = {
-                confirmClear = false
+                header.confirmClear = false
                 onClear()
             },
-            onDismiss = { confirmClear = false },
+            onDismiss = { header.confirmClear = false },
         )
     }
 
-    if (confirmClearMistakes) {
+    if (header.confirmClearMistakes) {
         ConfirmDialog(
             title = "清空错题本",
             message = "所有课里的 ${allMistakes.size} 条错题会一起删掉，课程进度和答题数保留。",
             confirmText = "清空错题",
             onConfirm = {
-                confirmClearMistakes = false
+                header.confirmClearMistakes = false
                 onClearMistakes()
             },
-            onDismiss = { confirmClearMistakes = false },
+            onDismiss = { header.confirmClearMistakes = false },
         )
     }
 

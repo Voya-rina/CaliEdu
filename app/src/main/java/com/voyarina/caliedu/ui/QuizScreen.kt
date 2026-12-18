@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -99,6 +100,15 @@ fun QuizScreen(
     onPrev: () -> Unit,
     onJump: (Int) -> Unit,
     onToggleQuickRead: () -> Unit,
+    textScale: Float,
+    autoNextMs: Long,
+    quizBar: Boolean,
+    onScale: (Float) -> Unit,
+    onScaleCommit: () -> Unit,
+    onQuizBar: (Boolean) -> Unit,
+    onAutoNext: (Long) -> Unit,
+    onExportRecord: () -> Unit,
+    onCopyRecord: () -> Unit,
     onBack: () -> Unit,
     onRestart: () -> Unit,
     onRetryWrong: () -> Unit,
@@ -106,6 +116,7 @@ fun QuizScreen(
 ) {
     val skin = LocalSkin.current
     var dirOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
     if (session == null) {
         Box(Modifier.fillMaxSize().background(skin.bg), contentAlignment = Alignment.Center) {
             Text("没有正在做的题。", fontSize = skin.smallSize, color = skin.sub)
@@ -152,10 +163,10 @@ fun QuizScreen(
     // 没做的题也能直接往后翻。
     val canNext = !session.finished && session.index < session.total - 1
 
-    // 答对了停半秒自动翻到下一题；中途手动翻走或切速读会取消。
-    LaunchedEffect(session.key, session.index, session.autoNext, session.currentAnswer?.correct, session.finished, session.quickRead) {
-        if (session.autoNext && session.currentAnswer?.correct == true && !session.finished && !session.quickRead) {
-            delay(500)
+    // 答对了停一会儿自动翻到下一题；中途手动翻走或切速读会取消。时长可在答题器设置里调。
+    LaunchedEffect(session.key, session.index, session.autoNext, session.currentAnswer?.correct, session.finished, session.quickRead, autoNextMs) {
+        if (autoNextMs > 0 && session.autoNext && session.currentAnswer?.correct == true && !session.finished && !session.quickRead) {
+            delay(autoNextMs)
             if (!turning) turnTo(1, true, bodyWidth.toFloat(), onNext)
         }
     }
@@ -168,9 +179,11 @@ fun QuizScreen(
     ) {
         QuizTopBar(
             session = session,
+            quizBar = quizBar,
             onBack = onBack,
             onOpenDir = { dirOpen = true },
             onToggleQuickRead = onToggleQuickRead,
+            onSettings = { settingsOpen = true },
         )
 
         if (!session.finished && !session.quickRead) {
@@ -267,14 +280,43 @@ fun QuizScreen(
             onDismiss = { dirOpen = false },
         )
     }
+
+    if (settingsOpen) {
+        QuizSettingsSheet(
+            scale = textScale,
+            quickRead = session.quickRead,
+            quizBar = quizBar,
+            autoNextMs = autoNextMs,
+            finished = session.finished,
+            onChangeScale = onScale,
+            onCommitScale = onScaleCommit,
+            onToggleQuickRead = {
+                settingsOpen = false
+                onToggleQuickRead()
+            },
+            onQuizBar = onQuizBar,
+            onAutoNext = onAutoNext,
+            onExportRecord = {
+                settingsOpen = false
+                onExportRecord()
+            },
+            onCopyRecord = {
+                settingsOpen = false
+                onCopyRecord()
+            },
+            onDismiss = { settingsOpen = false },
+        )
+    }
 }
 
 @Composable
 private fun QuizTopBar(
     session: QuizSession,
+    quizBar: Boolean,
     onBack: () -> Unit,
     onOpenDir: () -> Unit,
     onToggleQuickRead: () -> Unit,
+    onSettings: () -> Unit,
 ) {
     val skin = LocalSkin.current
     Row(
@@ -342,7 +384,7 @@ private fun QuizTopBar(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (!session.finished) {
+        if (!session.finished && quizBar) {
             Box(
                 Modifier
                     .size(40.dp)
@@ -358,7 +400,92 @@ private fun QuizTopBar(
                 )
             }
         }
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onSettings),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.Settings,
+                contentDescription = "答题设置",
+                tint = skin.sub,
+                modifier = Modifier.size(skin.ui(20f)),
+            )
+        }
         Spacer(Modifier.width(6.dp))
+    }
+}
+
+/**
+ * 答题器设置：字号、单步/速读、顶栏速读开关、答对自动跳转时长、导出学习记录。
+ * 和 md 阅读器的齿轮面板同一套骨架。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuizSettingsSheet(
+    scale: Float,
+    quickRead: Boolean,
+    quizBar: Boolean,
+    autoNextMs: Long,
+    finished: Boolean,
+    onChangeScale: (Float) -> Unit,
+    onCommitScale: () -> Unit,
+    onToggleQuickRead: () -> Unit,
+    onQuizBar: (Boolean) -> Unit,
+    onAutoNext: (Long) -> Unit,
+    onExportRecord: () -> Unit,
+    onCopyRecord: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val skin = LocalSkin.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = skin.bg,
+        dragHandle = {
+            Box(Modifier.padding(vertical = 10.dp)) {
+                Box(
+                    Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .background(skin.line, CircleShape)
+                )
+            }
+        },
+    ) {
+        Column(
+            Modifier
+                .padding(horizontal = 20.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            SectionLabel("字号")
+            ScaleRow(scale = scale, onChangeScale = onChangeScale, onCommitScale = onCommitScale)
+
+            if (!finished) {
+                Spacer(Modifier.height(16.dp))
+                SectionLabel("阅读方式")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ModePill("单步", active = !quickRead) { onToggleQuickRead() }
+                    ModePill("速读", active = quickRead) { onToggleQuickRead() }
+                }
+                Spacer(Modifier.height(8.dp))
+                SheetToggleRow("顶栏显示速读开关", quizBar, onQuizBar)
+
+                Spacer(Modifier.height(16.dp))
+                SectionLabel("答题")
+                SheetAutoNextRow(value = autoNextMs, onPick = onAutoNext)
+            }
+
+            Spacer(Modifier.height(18.dp))
+            SectionLabel("导出")
+            SheetRow("学习记录 Markdown 文件", onExportRecord)
+            SheetRow("复制学习记录", onCopyRecord)
+            Spacer(Modifier.height(26.dp))
+        }
     }
 }
 
@@ -576,7 +703,7 @@ private fun QuestionBody(
             }
         }
 
-        val showFeedback = answered || (isOpen && session.revealedNow)
+        val showFeedback = answered
         if (showFeedback) {
             Spacer(Modifier.height(18.dp))
             FeedbackBlock(question = question, session = session)
@@ -708,9 +835,7 @@ private fun OpenAnswerBlock(
                 }
             }
         } else {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp)) {
-                Text("参考答案", fontSize = skin.fs(11f), fontWeight = FontWeight.Medium, color = skin.sub)
-                Spacer(Modifier.height(5.dp))
+            Column(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 14.dp)) {
                 Text(
                     text = inlineMarkdown(answer, skin),
                     fontSize = skin.fs(15f),
@@ -1293,7 +1418,7 @@ private fun QuickReadCard(
             }
         } else {
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.Top) {
+            Column {
                 Text(
                     "【答案】",
                     fontSize = skin.fs(14f),
@@ -1301,12 +1426,12 @@ private fun QuickReadCard(
                     fontWeight = FontWeight.Bold,
                     color = skin.accentDeep,
                 )
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = inlineMarkdown(openAnswer(question), skin),
                     fontSize = skin.fs(14f),
                     lineHeight = skin.fs(23f),
                     color = skin.text,
-                    modifier = Modifier.weight(1f),
                 )
             }
         }

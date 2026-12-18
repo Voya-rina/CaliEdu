@@ -364,7 +364,7 @@ function Invoke-Build {
 
     if ($Clean) {
         Step 'clean'
-        & $gradlew 'clean' '--console=plain'
+        & $gradlew 'clean' '--console=plain' '--no-daemon'
         if ($LASTEXITCODE -ne 0) { Fail 'clean 失败' 1 }
     }
 
@@ -373,7 +373,7 @@ function Invoke-Build {
         $name = $task -replace ':app:assemble', ''
         Step ("编译 {0}" -f $name)
         Say ''
-        & $gradlew $task '--console=plain'
+        & $gradlew $task '--console=plain' '--no-daemon'
         if ($LASTEXITCODE -ne 0) {
             Say ''
             Fail ("{0} 编译失败" -f $name) 1

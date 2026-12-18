@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.voyarina.caliedu.QuizSession
 import com.voyarina.caliedu.llm.DayUsage
 import com.voyarina.caliedu.ui.UiStyle
 import kotlinx.coroutines.Dispatchers
@@ -141,6 +142,22 @@ object RecentLimit {
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
+/** 答对后自动翻到下一题的等待时长；0 表示不自动翻。 */
+object AutoNext {
+    val OPTIONS: List<Pair<Long, String>> = listOf(
+        0L to "关闭",
+        1000L to "1 秒",
+        2000L to "2 秒",
+        3000L to "3 秒",
+        5000L to "5 秒",
+    )
+    const val DEFAULT = 2000L
+
+    fun of(ms: Long): Long = OPTIONS.firstOrNull { it.first == ms }?.first ?: DEFAULT
+    fun label(ms: Long): String = OPTIONS.firstOrNull { it.first == ms }?.second ?: OPTIONS.first { it.first == DEFAULT }.second
+    fun indexOf(ms: Long): Int = OPTIONS.indexOfFirst { it.first == of(ms) }.coerceAtLeast(0)
+}
+
 class SettingsStore(private val context: Context) {
 
     private val keyBase = stringPreferencesKey("base_url")
@@ -160,6 +177,9 @@ class SettingsStore(private val context: Context) {
     private val keyRecentRule = stringPreferencesKey("recent_rule")
     private val keyDockOrder = stringPreferencesKey("dock_order")
     private val keyDockHidden = stringSetPreferencesKey("dock_hidden")
+    private val keyQuizBar = booleanPreferencesKey("quiz_bar_toggle")
+    private val keyAutoNext = longPreferencesKey("quiz_auto_next_ms")
+    private val keyQuizSessions = stringPreferencesKey("quiz_sessions")
 
     /** 解一次密要进 Keystore，而 DataStore 每次改风格/字号都会重新发一遍，缓存住省这趟。 */
     private var sealed: String? = null
@@ -225,6 +245,19 @@ class SettingsStore(private val context: Context) {
         }.getOrDefault(WrongBook())
     }
 
+    /** 答题器顶栏是否直接放速读开关；默认显示。 */
+    val quizBarFlow: Flow<Boolean> = context.dataStore.data.map { p -> p[keyQuizBar] ?: true }
+
+    val autoNextFlow: Flow<Long> = context.dataStore.data.map { p -> AutoNext.of(p[keyAutoNext] ?: AutoNext.DEFAULT) }
+
+    /** 没做完的刷题轮次：重启后接回进度（题号、已答、答案都在里面）。 */
+    val quizSessionsFlow: Flow<List<QuizSession>> = context.dataStore.data.map { p ->
+        val raw = p[keyQuizSessions]
+        if (raw.isNullOrBlank()) emptyList() else runCatching {
+            Json { ignoreUnknownKeys = true }.decodeFromString<List<QuizSession>>(raw)
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun current(): LlmSettings = flow.first()
 
     suspend fun currentStyle(): UiStyle = styleFlow.first()
@@ -284,6 +317,19 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveWrongBook(book: WrongBook) {
         context.dataStore.edit { p -> p[keyWrongBook] = Json.encodeToString(book) }
+    }
+
+    suspend fun saveQuizBar(on: Boolean) {
+        context.dataStore.edit { p -> p[keyQuizBar] = on }
+    }
+
+    suspend fun saveAutoNext(ms: Long) {
+        context.dataStore.edit { p -> p[keyAutoNext] = AutoNext.of(ms) }
+    }
+
+    suspend fun saveQuizSessions(sessions: List<QuizSession>) {
+        val keep = sessions.filterNot { it.finished }
+        context.dataStore.edit { p -> p[keyQuizSessions] = Json.encodeToString(keep) }
     }
 
     private val keyUsageDay = stringPreferencesKey("usage_day")

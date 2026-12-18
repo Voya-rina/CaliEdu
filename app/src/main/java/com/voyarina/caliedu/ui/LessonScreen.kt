@@ -129,6 +129,7 @@ fun LessonScreen(
     onAskSend: () -> Unit,
     onScale: (Float) -> Unit,
     onScaleCommit: () -> Unit,
+    onReadingBar: (Boolean) -> Unit,
     onReadAt: (Int) -> Unit,
     onRecategorize: (String) -> Unit,
     onSectionMark: (String) -> Unit,
@@ -398,6 +399,7 @@ fun LessonScreen(
         LessonSettingsSheet(
             scale = state.textScale,
             reading = state.reading,
+            readingBar = state.readingBar,
             mark = state.mark,
             pickMark = state.isDoc && state.records.any { it.id == state.recordId && it.source.isNotBlank() },
             allowPlay = state.settings.runCode && track == Track.CODE,
@@ -407,6 +409,7 @@ fun LessonScreen(
                 settingsOpen = false
                 onToggleReading()
             },
+            onReadingBar = onReadingBar,
             onMark = onSectionMark,
             onExport = { kind ->
                 settingsOpen = false
@@ -543,12 +546,14 @@ private fun TopBar(
 private fun LessonSettingsSheet(
     scale: Float,
     reading: Boolean,
+    readingBar: Boolean,
     mark: String,
     pickMark: Boolean,
     allowPlay: Boolean,
     onChangeScale: (Float) -> Unit,
     onCommitScale: () -> Unit,
     onToggleReading: () -> Unit,
+    onReadingBar: (Boolean) -> Unit,
     onMark: (String) -> Unit,
     onExport: (ExportKind) -> Unit,
     onDismiss: () -> Unit,
@@ -574,27 +579,7 @@ private fun LessonSettingsSheet(
     ) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             SectionLabel("字号")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("A", fontSize = skin.fs(11.5f), color = skin.sub)
-                Slider(
-                    value = TextScale.clamp(scale),
-                    onValueChange = onChangeScale,
-                    onValueChangeFinished = onCommitScale,
-                    valueRange = TextScale.MIN..TextScale.MAX,
-                    steps = TextScale.STEPS,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp),
-                )
-                Text("A", fontSize = skin.fs(22f), color = skin.sub)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    TextScale.label(scale),
-                    fontSize = skin.fs(12f),
-                    color = if (scale > 1.001f) skin.accentDeep else skin.sub,
-                    modifier = Modifier.width(38.dp),
-                )
-            }
+            ScaleRow(scale = scale, onChangeScale = onChangeScale, onCommitScale = onCommitScale)
 
             Spacer(Modifier.height(16.dp))
             SectionLabel("阅读方式")
@@ -602,6 +587,8 @@ private fun LessonSettingsSheet(
                 ModePill("单步", active = !reading) { onToggleReading() }
                 ModePill("通读", active = reading) { onToggleReading() }
             }
+            Spacer(Modifier.height(8.dp))
+            SheetToggleRow("顶栏显示通读开关", readingBar, onReadingBar)
 
             if (pickMark) {
                 Spacer(Modifier.height(16.dp))
@@ -660,7 +647,33 @@ private fun LessonSettingsSheet(
 }
 
 @Composable
-private fun SectionLabel(text: String) {
+internal fun ScaleRow(scale: Float, onChangeScale: (Float) -> Unit, onCommitScale: () -> Unit) {
+    val skin = LocalSkin.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("A", fontSize = skin.fs(11.5f), color = skin.sub)
+        Slider(
+            value = TextScale.clamp(scale),
+            onValueChange = onChangeScale,
+            onValueChangeFinished = onCommitScale,
+            valueRange = TextScale.MIN..TextScale.MAX,
+            steps = TextScale.STEPS,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 10.dp),
+        )
+        Text("A", fontSize = skin.fs(22f), color = skin.sub)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            TextScale.label(scale),
+            fontSize = skin.fs(12f),
+            color = if (scale > 1.001f) skin.accentDeep else skin.sub,
+            modifier = Modifier.width(38.dp),
+        )
+    }
+}
+
+@Composable
+internal fun SectionLabel(text: String) {
     val skin = LocalSkin.current
     Text(
         text,
@@ -672,7 +685,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun ModePill(label: String, active: Boolean, onClick: () -> Unit) {
+internal fun ModePill(label: String, active: Boolean, onClick: () -> Unit) {
     val skin = LocalSkin.current
     Text(
         label,
@@ -686,7 +699,7 @@ private fun ModePill(label: String, active: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SheetRow(label: String, onClick: () -> Unit) {
+internal fun SheetRow(label: String, onClick: () -> Unit) {
     val skin = LocalSkin.current
     Row(
         Modifier

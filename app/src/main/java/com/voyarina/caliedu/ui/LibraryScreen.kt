@@ -56,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -117,19 +118,102 @@ private data class FolderSection(val folder: LibraryFolder, val entries: List<En
 
 private data class LibrarySections(val sections: List<FolderSection>, val pinned: List<Entry>, val loose: List<Entry>)
 
+@Stable
+class LibraryHeaderState {
+    var guideOpen by mutableStateOf(false)
+}
+
+/** 固定在顶部的「资料」栏：左右滑内容时它不动，只按当前分支换右侧图标。 */
+@Composable
+fun LibraryHeader(
+    state: LibraryHeaderState,
+    libraryTab: Int,
+    busy: Boolean,
+    quizBusy: Boolean,
+    onImport: (Uri) -> Unit,
+    onAddFiles: (List<Uri>) -> Unit,
+    onQuizAddFolder: (Uri) -> Unit,
+    onRescan: () -> Unit,
+    onQuizRescan: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val skin = LocalSkin.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) onImport(uri)
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) onAddFiles(uris)
+    }
+    val quizFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) onQuizAddFolder(uri)
+    }
+    val quizRootPath = remember { runCatching { Vault.root(context).absolutePath }.getOrDefault("") }
+    RootBar(if (libraryTab == 0) "阅读" else "答题") {
+        if (libraryTab == 0) {
+            TopIconAction(Icons.Rounded.FileOpen, "选择文件", enabled = !busy) {
+                filePicker.launch(arrayOf("*/*"))
+            }
+            TopIconAction(Icons.Rounded.CreateNewFolder, "添加文件夹", enabled = !busy) {
+                folderPicker.launch(null)
+            }
+            if (busy) {
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(skin.ui(16f)),
+                        strokeWidth = 1.6.dp,
+                        color = skin.accent,
+                    )
+                }
+            } else {
+                TopIconAction(Icons.Rounded.Refresh, "重新扫描", enabled = true, onClick = onRescan)
+            }
+        } else {
+            TopIconAction(Icons.Rounded.CreateNewFolder, "选择题库文件夹", enabled = !quizBusy) {
+                quizFolderPicker.launch(null)
+            }
+            if (quizBusy) {
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(skin.ui(16f)),
+                        strokeWidth = 1.6.dp,
+                        color = skin.accent,
+                    )
+                }
+            } else {
+                TopIconAction(Icons.Rounded.Refresh, "重新扫描", enabled = true, onClick = onQuizRescan)
+            }
+        }
+        TopIconAction(Icons.Rounded.FolderOpen, "文件放哪里", enabled = true) { state.guideOpen = true }
+    }
+
+    if (state.guideOpen) {
+        VaultGuideSheet(
+            quizRootPath = quizRootPath,
+            onCopy = {
+                clipboard.setText(AnnotatedString(quizRootPath))
+                onToast("路径已复制")
+            },
+            onRescan = {
+                state.guideOpen = false
+                onRescan()
+                onQuizRescan()
+            },
+            onDismiss = { state.guideOpen = false },
+        )
+    }
+}
+
 @Composable
 fun LibraryScreen(
     library: PdfLibrary,
     docs: List<LessonRecord>,
     busy: Boolean,
     libraryTab: Int,
-    showSwitcher: Boolean,
+    header: LibraryHeaderState,
     sectionsOpen: Map<String, Boolean>,
     onToggleSection: (String, Boolean) -> Unit,
-    onTab: (Int) -> Unit,
-    onImport: (Uri) -> Unit,
-    onAddFiles: (List<Uri>) -> Unit,
-    onRescan: () -> Unit,
     onRemoveFolder: (String) -> Unit,
     onUse: (PdfItem, Int, Int) -> Unit,
     onDoc: (PdfItem) -> Unit,
@@ -142,8 +226,6 @@ fun LibraryScreen(
     quizBusy: Boolean,
     quizSessions: List<QuizSession>,
     wrongBook: WrongBook,
-    onQuizAddFolder: (Uri) -> Unit,
-    onQuizRescan: () -> Unit,
     onQuizRemoveFolder: (String) -> Unit,
     onQuizStartFile: (QuizFile) -> Unit,
     onQuizStartGroup: (List<QuizFile>, String) -> Unit,
@@ -158,89 +240,22 @@ fun LibraryScreen(
     var deleteAsk by remember { mutableStateOf<LessonRecord?>(null) }
     var folderRemoveAsk by remember { mutableStateOf<LibraryFolder?>(null) }
     var quizFolderRemoveAsk by remember { mutableStateOf<QuizFolder?>(null) }
-    var guideOpen by remember { mutableStateOf(false) }
-
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) onImport(uri)
-    }
-    // 系统对 md 的 mime 报得很乱（text/markdown、text/plain、octet-stream 都有），
-    // 按类型过滤会把该有的文件挡在外面，所以放开选，选完按扩展名分。
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) onAddFiles(uris)
-    }
-    val quizFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) onQuizAddFolder(uri)
-    }
-
     val (sections, pinned, loose) = remember(library, docs) {
         val built = buildSections(library, docs)
         Triple(built.sections, built.pinned, built.loose)
     }
     val openSessions = remember(quizSessions) { quizSessions.filter { !it.finished }.sortedByDescending { it.updatedAt } }
-    val quizRootPath = remember { runCatching { Vault.root(context).absolutePath }.getOrDefault("") }
-
     Column(
         Modifier
             .fillMaxSize()
             .background(skin.bg)
     ) {
-        Column(
+        Box(
             Modifier
+                .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 22.dp)
+                .padding(start = 22.dp, end = 22.dp, top = 4.dp)
         ) {
-        Spacer(Modifier.height(14.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("资料", fontSize = skin.fs(20f), fontWeight = FontWeight.Bold, color = skin.text)
-            Spacer(Modifier.weight(1f))
-            if (libraryTab == 0) {
-                TopIconAction(Icons.Rounded.FileOpen, "选择文件", enabled = !busy) {
-                    filePicker.launch(arrayOf("*/*"))
-                }
-                TopIconAction(Icons.Rounded.CreateNewFolder, "添加文件夹", enabled = !busy) {
-                    folderPicker.launch(null)
-                }
-                if (busy) {
-                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(skin.ui(16f)),
-                            strokeWidth = 1.6.dp,
-                            color = skin.accent,
-                        )
-                    }
-                } else {
-                    TopIconAction(Icons.Rounded.Refresh, "重新扫描", enabled = true, onClick = onRescan)
-                }
-            } else {
-                TopIconAction(Icons.Rounded.CreateNewFolder, "选择题库文件夹", enabled = !quizBusy) {
-                    quizFolderPicker.launch(null)
-                }
-                if (quizBusy) {
-                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(skin.ui(16f)),
-                            strokeWidth = 1.6.dp,
-                            color = skin.accent,
-                        )
-                    }
-                } else {
-                    TopIconAction(Icons.Rounded.Refresh, "重新扫描", enabled = true, onClick = onQuizRescan)
-                }
-            }
-            TopIconAction(Icons.Rounded.FolderOpen, "文件放哪里", enabled = true) { guideOpen = true }
-        }
-        Spacer(Modifier.height(10.dp))
-        if (showSwitcher) {
-            SegmentedRow(
-                options = listOf("阅读", "答题"),
-                selected = libraryTab,
-                onSelect = onTab,
-            )
-            Spacer(Modifier.height(8.dp))
-        }
-        }
-
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp)) {
             if (libraryTab == 0) {
                 ReadingTab(
                     modifier = Modifier.fillMaxSize(),
@@ -250,7 +265,7 @@ fun LibraryScreen(
                     busy = busy,
                     sectionsOpen = sectionsOpen,
                     onToggleSection = onToggleSection,
-                    onGuide = { guideOpen = true },
+                    onGuide = { header.guideOpen = true },
                     onRemoveFolder = { folderRemoveAsk = it },
                     onClick = { entry ->
                         when {
@@ -270,7 +285,7 @@ fun LibraryScreen(
                     wrongBook = wrongBook,
                     sectionsOpen = sectionsOpen,
                     onToggleSection = onToggleSection,
-                    onGuide = { guideOpen = true },
+                    onGuide = { header.guideOpen = true },
                     onStartWrongFor = onStartWrongFor,
                     onRemoveFolder = { quizFolderRemoveAsk = it },
                     onStartFile = onQuizStartFile,
@@ -383,21 +398,6 @@ fun LibraryScreen(
         )
     }
 
-    if (guideOpen) {
-        VaultGuideSheet(
-            quizRootPath = quizRootPath,
-            onCopy = {
-                clipboard.setText(AnnotatedString(quizRootPath))
-                onToast("路径已复制")
-            },
-            onRescan = {
-                guideOpen = false
-                onRescan()
-                onQuizRescan()
-            },
-            onDismiss = { guideOpen = false },
-        )
-    }
 }
 
 /**
@@ -486,7 +486,7 @@ private fun ReadingTab(
 ) {
     val skin = LocalSkin.current
     Column(modifier) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (pinned.isNotEmpty()) {
                 items(pinned, key = { "pin-${it.key}" }) { entry ->
                     EntryCard(
@@ -582,8 +582,10 @@ private fun FolderHeader(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(skin.radiusChoice))
+            .background(skin.surface, RoundedCornerShape(skin.radiusChoice))
+            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.75.dp, skin.line, RoundedCornerShape(skin.radiusChoice))
             .clickable(onClick = onToggle)
-            .padding(horizontal = 2.dp, vertical = 6.dp),
+            .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -824,8 +826,10 @@ private fun QuizFolderHeader(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(skin.radiusChoice))
+            .background(skin.surface, RoundedCornerShape(skin.radiusChoice))
+            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.75.dp, skin.line, RoundedCornerShape(skin.radiusChoice))
             .clickable(onClick = onToggle)
-            .padding(horizontal = 2.dp, vertical = 6.dp),
+            .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -1040,40 +1044,40 @@ private fun QuizGroupHeader(
             if (canStart) {
                 Spacer(Modifier.width(8.dp))
                 if (wrong > 0) {
-                    SplitActionPill(
-                        wrongLabel = "错题 $wrong",
-                        primaryLabel = "刷整组",
-                        height = 26f,
-                        onWrong = onWrong,
-                        onPrimary = onStart,
+                    AutoSizePill(
+                        label = "错题 $wrong",
+                        filled = false,
+                        onClick = onWrong,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    AutoSizePill(
+                        label = "刷整组",
+                        filled = true,
+                        onClick = onStart,
                     )
                 } else {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(100.dp))
-                            .background(skin.accentSoft)
-                            .clickable(onClick = onStart)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            "刷整组",
-                            fontSize = skin.fs(11.5f),
-                            fontWeight = FontWeight.Medium,
-                            color = skin.accentDeep,
-                            maxLines = 1,
-                        )
-                    }
+                    AutoSizePill(
+                        label = "刷整组",
+                        filled = false,
+                        onClick = onStart,
+                    )
                 }
             }
         }
         if (acting) {
-            Box(Modifier.fillMaxWidth().height(2.5.dp).background(skin.line.copy(alpha = 0.6f))) {
+            val barShape = RoundedCornerShape(100.dp)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 8.dp, bottom = 7.dp)
+                    .height(4.dp)
+                    .background(skin.accent.copy(alpha = 0.18f), barShape)
+            ) {
                 Box(
                     Modifier
-                        .fillMaxWidth(ratio.coerceIn(0f, 1f))
+                        .fillMaxWidth(maxOf(ratio.coerceIn(0f, 1f), if ((active?.answered ?: 0) > 0) 0.03f else 0f))
                         .fillMaxHeight()
-                        .background(skin.accent)
+                        .background(skin.accent, barShape)
                 )
             }
         }
@@ -1081,73 +1085,31 @@ private fun QuizGroupHeader(
 }
 
 @Composable
-private fun SplitActionPill(
-    wrongLabel: String,
-    primaryLabel: String?,
-    height: Float,
-    onWrong: () -> Unit,
-    onPrimary: () -> Unit,
+private fun AutoSizePill(
+    label: String,
+    filled: Boolean,
+    onClick: () -> Unit,
 ) {
     val skin = LocalSkin.current
     val shape = RoundedCornerShape(100.dp)
-    Row(
+    Box(
         Modifier
-            .height(skin.ui(height))
             .clip(shape)
-            .background(skin.accentSoft)
-            .border(0.5.dp, skin.accent.copy(alpha = 0.35f), shape),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .clickable(onClick = onWrong)
-                .padding(horizontal = 9.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                wrongLabel,
-                fontSize = skin.fs(11f),
-                fontWeight = FontWeight.Medium,
-                color = skin.accentDeep,
-                maxLines = 1,
+            .background(if (filled) skin.accent else skin.accentSoft, shape)
+            .then(
+                if (filled) Modifier else Modifier.border(0.5.dp, skin.accent.copy(alpha = 0.35f), shape)
             )
-        }
-        Box(Modifier.width(1.dp).height(skin.ui(height * 0.55f)).background(skin.accent.copy(alpha = 0.3f)))
-        if (primaryLabel != null) {
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .background(skin.accent)
-                    .clickable(onClick = onPrimary)
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    primaryLabel,
-                    fontSize = skin.fs(11f),
-                    fontWeight = FontWeight.Medium,
-                    color = skin.onAccent,
-                    maxLines = 1,
-                )
-            }
-        } else {
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .background(skin.accent)
-                    .clickable(onClick = onPrimary)
-                    .padding(horizontal = 7.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.PlayArrow,
-                    contentDescription = "开始刷题",
-                    tint = skin.onAccent,
-                    modifier = Modifier.size(skin.ui(16f)),
-                )
-            }
-        }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = skin.fs(11.5f),
+            fontWeight = FontWeight.Medium,
+            color = if (filled) skin.onAccent else skin.accentDeep,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1164,102 +1126,112 @@ private fun QuizFileCard(
     val broken = file.error.isNotBlank() || file.total == 0
     val active = session != null && !broken
     val ratio = if (session != null && session.total > 0) session.answered.toFloat() / session.total else 0f
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(if (active) skin.accentSoft else skin.surface, shape)
-            .border(
-                when {
-                    active -> 1.2.dp
-                    skin.borderWidth > 0.dp -> skin.borderWidth
-                    else -> 0.75.dp
-                },
-                if (active) skin.accent.copy(alpha = 0.55f) else skin.line,
-                shape,
-            )
-            .clip(shape)
-            .clickable(enabled = !broken, onClick = onClick)
+
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        Column(
             Modifier
-                .fillMaxWidth()
-                .padding(start = 11.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(skin.ui(26f))
-                    .background(
-                        if (broken) skin.wrongSoft else if (active) skin.accent else skin.accentSoft,
-                        RoundedCornerShape(7.dp),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (broken) Icons.Rounded.VisibilityOff else Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = when {
-                        broken -> skin.wrong
-                        active -> skin.onAccent
-                        else -> skin.accent
+                .weight(1f)
+                .background(if (active) skin.accentSoft else skin.surface, shape)
+                .border(
+                    when {
+                        active -> 1.5.dp
+                        skin.borderWidth > 0.dp -> skin.borderWidth
+                        else -> 0.75.dp
                     },
-                    modifier = Modifier.size(skin.ui(15f)),
+                    if (active) skin.accent.copy(alpha = 0.65f) else skin.line,
+                    shape,
+                )
+                .clip(shape)
+                .clickable(enabled = !broken, onClick = onClick)
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 11.dp, end = 12.dp, top = 9.dp, bottom = if (active) 5.dp else 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(skin.ui(26f))
+                        .background(
+                            if (broken) skin.wrongSoft else if (active) skin.accent else skin.accentSoft,
+                            RoundedCornerShape(7.dp),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (broken) Icons.Rounded.VisibilityOff else Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = when {
+                            broken -> skin.wrong
+                            active -> skin.onAccent
+                            else -> skin.accent
+                        },
+                        modifier = Modifier.size(skin.ui(15f)),
+                    )
+                }
+                Spacer(Modifier.width(9.dp))
+                Text(
+                    file.title,
+                    fontSize = skin.bodySize * 0.95f,
+                    fontWeight = FontWeight.Medium,
+                    color = if (broken) skin.sub else skin.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when {
+                        broken -> "读不出题"
+                        session != null -> "${session.answered}/${session.total} 题"
+                        else -> "${file.total} 题"
+                    },
+                    fontSize = skin.fs(11.5f),
+                    color = if (broken) skin.wrong else if (active) skin.accentDeep else skin.sub,
+                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
                 )
             }
-            Spacer(Modifier.width(9.dp))
-            Text(
-                file.title,
-                fontSize = skin.bodySize * 0.95f,
-                fontWeight = FontWeight.Medium,
-                color = if (broken) skin.sub else skin.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                when {
-                    broken -> "读不出题"
-                    session != null -> "${session.answered}/${session.total} 题"
-                    else -> "${file.total} 题"
-                },
-                fontSize = skin.fs(11.5f),
-                color = if (broken) skin.wrong else skin.sub,
-                maxLines = 1,
-            )
-            if (!broken) {
-                Spacer(Modifier.width(8.dp))
-                if (wrong > 0) {
-                    SplitActionPill(
-                        wrongLabel = "错题 $wrong",
-                        primaryLabel = null,
-                        height = 30f,
-                        onWrong = onWrong,
-                        onPrimary = onClick,
-                    )
-                } else {
+            if (active) {
+                val barShape = RoundedCornerShape(100.dp)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 9.dp)
+                        .height(5.dp)
+                        .background(skin.accent.copy(alpha = 0.2f), barShape)
+                ) {
                     Box(
                         Modifier
-                            .size(skin.ui(30f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.PlayArrow,
-                            contentDescription = "开始刷题",
-                            tint = skin.accent,
-                            modifier = Modifier.size(skin.ui(20f)),
-                        )
-                    }
+                            .fillMaxWidth(maxOf(ratio.coerceIn(0f, 1f), if ((session?.answered ?: 0) > 0) 0.03f else 0f))
+                            .fillMaxHeight()
+                            .background(skin.accent, barShape)
+                    )
                 }
             }
         }
-        if (active && session != null) {
-            Box(Modifier.fillMaxWidth().height(3.dp).background(skin.line.copy(alpha = 0.6f))) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(ratio.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .background(skin.accent)
+
+        if (!broken && wrong > 0) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(100.dp))
+                    .background(skin.accentSoft)
+                    .border(0.75.dp, skin.accent.copy(alpha = 0.4f), RoundedCornerShape(100.dp))
+                    .clickable(onClick = onWrong)
+                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "错题 $wrong",
+                    fontSize = skin.fs(11.5f),
+                    fontWeight = FontWeight.Medium,
+                    color = skin.accentDeep,
+                    maxLines = 1,
                 )
             }
         }
@@ -1367,7 +1339,7 @@ private fun EntryCard(
     val skin = LocalSkin.current
     val shape = RoundedCornerShape(skin.radiusCard)
     val doc = entry.doc
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             .clip(shape)
@@ -1379,83 +1351,86 @@ private fun EntryCard(
                 onClick = { if (!busy) onClick() },
                 onLongClick = { if (!busy) onMore() },
             )
-            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
+            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(28.dp)
-                    .background(skin.accentSoft, RoundedCornerShape(7.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (doc != null) Icons.Rounded.AutoStories else Icons.AutoMirrored.Rounded.Article,
-                    contentDescription = null,
-                    tint = skin.accent,
-                    modifier = Modifier.size(skin.ui(15f)),
-                )
-            }
-            Spacer(Modifier.width(11.dp))
-            Text(
-                entry.title,
-                fontSize = skin.bodySize,
-                fontWeight = FontWeight.Medium,
-                color = skin.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+        Box(
+            Modifier
+                .size(28.dp)
+                .background(skin.accentSoft, RoundedCornerShape(7.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (doc != null) Icons.Rounded.AutoStories else Icons.AutoMirrored.Rounded.Article,
+                contentDescription = null,
+                tint = skin.accent,
+                modifier = Modifier.size(skin.ui(15f)),
             )
-            if (busy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(skin.ui(14f)).padding(horizontal = 4.dp),
-                    strokeWidth = 1.5.dp,
-                    color = skin.accent,
-                )
-            } else {
-                Box(
-                    Modifier
-                        .size(skin.ui(34f))
-                        .clip(CircleShape)
-                        .clickable(onClick = onMore),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.MoreHoriz,
-                        contentDescription = "更多",
-                        tint = skin.sub,
-                        modifier = Modifier.size(skin.ui(17f)),
-                    )
-                }
-            }
         }
-
-        Spacer(Modifier.height(5.dp))
-        Text(
-            text = subtitleOf(entry),
-            fontSize = skin.fs(11.5f),
-            color = skin.sub,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 39.dp, end = 8.dp),
-        )
-
-        if (doc != null) {
-            Spacer(Modifier.height(9.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 39.dp, end = 8.dp)
-                    .height(3.dp)
-                    .background(skin.line, CircleShape)
-            ) {
-                val ratio = doc.ratio
-                if (ratio > 0f) {
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    entry.title,
+                    fontSize = skin.bodySize,
+                    fontWeight = FontWeight.Medium,
+                    color = skin.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(skin.ui(14f)).padding(horizontal = 4.dp),
+                        strokeWidth = 1.5.dp,
+                        color = skin.accent,
+                    )
+                } else {
                     Box(
                         Modifier
-                            .fillMaxWidth(ratio)
-                            .fillMaxHeight()
-                            .background(skin.accent, CircleShape)
-                    )
+                            .size(skin.ui(34f))
+                            .clip(CircleShape)
+                            .clickable(onClick = onMore),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.MoreHoriz,
+                            contentDescription = "更多",
+                            tint = skin.sub,
+                            modifier = Modifier.size(skin.ui(17f)),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(1.dp))
+            Text(
+                text = subtitleOf(entry),
+                fontSize = skin.fs(11.5f),
+                color = skin.sub,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = 8.dp),
+            )
+
+            if (doc != null) {
+                Spacer(Modifier.height(5.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(end = 8.dp)
+                        .height(3.dp)
+                        .background(skin.line, CircleShape)
+                ) {
+                    val ratio = doc.ratio
+                    if (ratio > 0f) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(ratio)
+                                .fillMaxHeight()
+                                .background(skin.accent, CircleShape)
+                        )
+                    }
                 }
             }
         }
