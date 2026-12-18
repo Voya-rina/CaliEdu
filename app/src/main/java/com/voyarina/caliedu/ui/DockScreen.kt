@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -157,6 +158,7 @@ fun DockScreen(
                         },
                         onDragEnd = { endDrag(item.key) },
                         onRowHeight = { rowH = it },
+                        fixed = item == DockItem.SETTINGS,
                         onVisible = { onVisible(item.key, it) },
                     )
                 }
@@ -183,9 +185,11 @@ private fun DockConfigRow(
     onDrag: (Float) -> Unit,
     onDragEnd: () -> Unit,
     onRowHeight: (Float) -> Unit,
+    fixed: Boolean,
     onVisible: (Boolean) -> Unit,
 ) {
     val skin = LocalSkin.current
+    val shown = fixed || visible
     val shape = RoundedCornerShape(skin.radiusCard)
     val icon: ImageVector = when (item) {
         DockItem.RECORDS -> Icons.Rounded.AutoStories
@@ -239,10 +243,19 @@ private fun DockConfigRow(
             .padding(start = 15.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = if (visible) skin.accent else skin.sub, modifier = Modifier.size(19.dp))
+        Icon(icon, contentDescription = null, tint = if (shown) skin.accent else skin.sub, modifier = Modifier.size(19.dp))
         Spacer(Modifier.width(13.dp))
-        Text(item.label, fontSize = skin.bodySize, color = if (visible) skin.text else skin.sub, modifier = Modifier.weight(1f))
-        SkinSwitch(checked = visible, onCheckedChange = onVisible)
+        Text(item.label, fontSize = skin.bodySize, color = if (shown) skin.text else skin.sub, modifier = Modifier.weight(1f))
+        if (fixed) {
+            Icon(
+                Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = skin.sub,
+                modifier = Modifier.size(16.dp),
+            )
+        } else {
+            SkinSwitch(checked = visible, onCheckedChange = onVisible)
+        }
     }
 }
 

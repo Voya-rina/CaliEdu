@@ -606,6 +606,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setDockVisible(key: String, visible: Boolean) {
         if (DockItem.of(key) == null) return
+        if (key == DockItem.SETTINGS.key) return // 设置页是本页入口，不允许隐藏
         val hidden = if (visible) state.dockHidden - key else state.dockHidden + key
         if (DockItem.entries.all { it.key in hidden }) {
             toast("Dock 栏至少留一项")

@@ -240,7 +240,10 @@ class SettingsStore(private val context: Context) {
 
     val dockFlow: Flow<Pair<List<String>, Set<String>>> = context.dataStore.data.map { p ->
         val order = DockItem.normalize(p[keyDockOrder].orEmpty().split(',').filter { it.isNotBlank() })
-        val hidden = (p[keyDockHidden] ?: emptySet()).mapNotNull { DockItem.of(it)?.key }.toSet()
+        // 设置页是进入本页的入口，永不隐藏；旧存档里若藏过设置，这里读时纠正回来
+        val hidden = (p[keyDockHidden] ?: emptySet())
+            .mapNotNull { DockItem.of(it)?.key }
+            .toSet() - DockItem.SETTINGS.key
         order to hidden
     }
 
