@@ -32,6 +32,7 @@ import com.voyarina.caliedu.data.DockItem
 import com.voyarina.caliedu.data.LessonRecord
 import com.voyarina.caliedu.data.LessonStore
 import com.voyarina.caliedu.data.Mistake
+import com.voyarina.caliedu.data.Monet
 import com.voyarina.caliedu.data.PdfItem
 import com.voyarina.caliedu.data.PdfLibrary
 import com.voyarina.caliedu.data.PdfText
@@ -85,7 +86,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-enum class Screen { RECORDS, SETTINGS, STYLE, MODEL, TERMINAL, DOCK, READER, LIBRARY, QUIZ, LESSON, PLAY, REVIEW }
+enum class Screen { RECORDS, SETTINGS, STYLE, MONET, MODEL, TERMINAL, DOCK, READER, LIBRARY, QUIZ, LESSON, PLAY, REVIEW }
 
 /** 一轮刷题里某道题的作答记录。 */
 @Serializable
@@ -233,6 +234,9 @@ data class UiState(
     val usage: DayUsage = DayUsage(),
     val style: UiStyle = UiStyle.PRINT,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** 应用内 Material You 自定义种子色；null = 默认紫。 */
+    val monetSeed: Int? = null,
+    val monetStyle: String = Monet.DEFAULT_STYLE,
     val records: List<LessonRecord> = emptyList(),
     val recordId: String = "",
     val relay: RelayBroker.Pending? = null,
@@ -390,6 +394,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             store.themeFlow.collect { saved -> state = state.copy(themeMode = saved) }
         }
         viewModelScope.launch {
+            store.monetSeedFlow.collect { saved -> state = state.copy(monetSeed = saved) }
+        }
+        viewModelScope.launch {
+            store.monetStyleFlow.collect { saved -> state = state.copy(monetStyle = saved) }
+        }
+        viewModelScope.launch {
             store.scaleFlow.collect { saved -> state = state.copy(textScale = saved) }
         }
         viewModelScope.launch {
@@ -468,6 +478,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cycleTheme() {
         setTheme(ThemeMode.next(state.themeMode))
+    }
+
+    fun setMonet(seed: Int, style: String) {
+        state = state.copy(monetSeed = seed, monetStyle = Monet.normalizeStyle(style))
+        viewModelScope.launch { store.saveMonet(seed, style) }
+    }
+
+    fun resetMonet() {
+        state = state.copy(monetSeed = null, monetStyle = Monet.DEFAULT_STYLE)
+        viewModelScope.launch { store.clearMonet() }
     }
 
     /** 拖动时只改内存，松手才落盘——否则每一帧都在写 DataStore。 */
@@ -658,7 +678,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             true
         }
 
-        Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.DOCK, Screen.READER -> {
+        Screen.STYLE, Screen.MONET, Screen.MODEL, Screen.TERMINAL, Screen.DOCK, Screen.READER -> {
             state = state.copy(screen = Screen.SETTINGS)
             true
         }

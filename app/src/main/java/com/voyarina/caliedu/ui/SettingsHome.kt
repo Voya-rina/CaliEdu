@@ -1,10 +1,5 @@
 package com.voyarina.caliedu.ui
 
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -380,8 +375,11 @@ fun StyleScreen(
     style: UiStyle,
     dark: Boolean,
     themeMode: ThemeMode,
+    monetSeed: Int? = null,
+    monetStyle: String = "TONAL_SPOT",
     onPick: (UiStyle) -> Unit,
     onTheme: (ThemeMode) -> Unit,
+    onMonet: () -> Unit,
     onBack: () -> Unit,
 ) {
     val skin = LocalSkin.current
@@ -420,6 +418,9 @@ fun StyleScreen(
                     option = option,
                     selected = option == style,
                     onClick = { onPick(option) },
+                    onMonet = onMonet,
+                    monetSeed = monetSeed,
+                    monetStyle = monetStyle,
                     skin = skin,
                     dark = dark,
                 )
@@ -430,12 +431,20 @@ fun StyleScreen(
 }
 
 @Composable
-private fun StyleCard(option: UiStyle, selected: Boolean, onClick: () -> Unit, skin: Skin, dark: Boolean) {
+private fun StyleCard(
+    option: UiStyle,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onMonet: () -> Unit,
+    monetSeed: Int?,
+    monetStyle: String,
+    skin: Skin,
+    dark: Boolean,
+) {
     // 卡片底色/文字色都取「被预览的那套皮肤」，不是当前皮肤。
     // 否则会出现外壳是 Material 的近白紫、里面的纸是纯白，两圈颜色对不上。
-    val o = skinOf(option, dark)
+    val o = skinOf(option, dark, monetSeed, monetStyle)
     val shape = RoundedCornerShape(o.radiusCard)
-    val context = LocalContext.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -447,40 +456,36 @@ private fun StyleCard(option: UiStyle, selected: Boolean, onClick: () -> Unit, s
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StylePreviewPage(option, dark, Modifier.weight(0.46f))
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                option.label,
-                fontSize = skin.bodySize * 1.05f,
-                fontWeight = FontWeight.Medium,
-                color = o.text,
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(option.note, fontSize = skin.fs(12f), lineHeight = skin.fs(17f), color = o.sub)
-            if (option == UiStyle.MATERIAL) {
-                Spacer(Modifier.height(8.dp))
-                val pill = RoundedCornerShape(100.dp)
+        StylePreviewPage(option, dark, Modifier.weight(1f), monetSeed, monetStyle)
+        Spacer(Modifier.width(12.dp))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
                 Text(
-                    "系统取色 ↗",
-                    fontSize = skin.fs(11f),
+                    option.label,
+                    fontSize = skin.bodySize * 1.05f,
                     fontWeight = FontWeight.Medium,
-                    color = o.accentDeep,
-                    modifier = Modifier
-                        .clip(pill)
-                        .background(o.accentSoft, pill)
-                        .clickable {
-                            if (!openSystemMonetSettings(context)) {
-                                Toast.makeText(context, "没找到系统取色设置", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    color = o.text,
                 )
+                Spacer(Modifier.height(3.dp))
+                Text(option.note, fontSize = skin.fs(12f), lineHeight = skin.fs(17f), color = o.sub)
+                if (option == UiStyle.MATERIAL) {
+                    Spacer(Modifier.height(8.dp))
+                    val pill = RoundedCornerShape(100.dp)
+                    Text(
+                        "Monet 取色 ↗",
+                        fontSize = skin.fs(11f),
+                        fontWeight = FontWeight.Medium,
+                        color = o.accentDeep,
+                        modifier = Modifier
+                            .clip(pill)
+                            .background(o.accentSoft, pill)
+                            .clickable(onClick = onMonet)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    )
+                }
             }
-        }
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.size(skin.ui(20f)), contentAlignment = Alignment.Center) {
             if (selected) {
+                Spacer(Modifier.width(6.dp))
                 Box(
                     Modifier
                         .size(skin.ui(18f))
@@ -494,35 +499,19 @@ private fun StyleCard(option: UiStyle, selected: Boolean, onClick: () -> Unit, s
     }
 }
 
-/** 依次尝试各家「壁纸与样式 / 主题色」入口，找到能响应的一家再跳。 */
-private fun openSystemMonetSettings(context: Context): Boolean {
-    val entries = listOf(
-        ComponentName("com.google.android.apps.wallpaper", "com.google.android.apps.wallpaper.picker.CustomizationPickerActivity"),
-        ComponentName("com.android.themepicker", "com.android.themepicker.ThemePickerActivity"),
-        ComponentName("com.android.settings", "com.android.settings.personalization.PersonalizationSettings"),
-        ComponentName("com.android.thememanager", "com.android.thememanager.ThemeSettingsActivity"),
-    )
-    val pm = context.packageManager
-    entries.forEach { entry ->
-        val intent = Intent().setComponent(entry).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
-            runCatching { context.startActivity(intent) }.onSuccess { return true }
-        }
-    }
-    val fallback = Intent(Intent.ACTION_SET_WALLPAPER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    return runCatching {
-        context.startActivity(fallback)
-        true
-    }.getOrDefault(false)
-}
-
 /**
  * 缩略页：不是画几条灰线，而是用那套皮肤真渲染一小段讲义
  * （标题 + 正文 + 语法高亮代码 + 选项），跟实际学习页同源。
  */
 @Composable
-private fun StylePreviewPage(option: UiStyle, dark: Boolean, modifier: Modifier = Modifier) {
-    val s = skinOf(option, dark)
+private fun StylePreviewPage(
+    option: UiStyle,
+    dark: Boolean,
+    modifier: Modifier = Modifier,
+    monetSeed: Int? = null,
+    monetStyle: String = "TONAL_SPOT",
+) {
+    val s = skinOf(option, dark, monetSeed, monetStyle)
     val shape = RoundedCornerShape(
         when {
             s.pillChoices -> 16.dp

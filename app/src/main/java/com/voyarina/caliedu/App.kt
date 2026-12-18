@@ -79,6 +79,7 @@ import com.voyarina.caliedu.ui.LibraryHeaderState
 import com.voyarina.caliedu.ui.LibraryScreen
 import com.voyarina.caliedu.ui.LocalSkin
 import com.voyarina.caliedu.ui.ModelScreen
+import com.voyarina.caliedu.ui.MonetScreen
 import com.voyarina.caliedu.ui.PlayScreen
 import com.voyarina.caliedu.ui.QuizScreen
 import com.voyarina.caliedu.ui.ReaderSettingsScreen
@@ -121,7 +122,7 @@ fun CaliEduApp(
         controller.isAppearanceLightStatusBars = !dark
         controller.isAppearanceLightNavigationBars = !dark
     }
-    CaliTheme(state.style, dark, state.textScale) {
+    CaliTheme(state.style, dark, state.textScale, state.monetSeed, state.monetStyle) {
         val skin = LocalSkin.current
         val recordsHeader = remember { RecordsHeaderState() }
         val libraryHeader = remember { LibraryHeaderState() }
@@ -263,8 +264,20 @@ fun CaliEduApp(
                                 style = state.style,
                                 dark = dark,
                                 themeMode = state.themeMode,
+                                monetSeed = state.monetSeed,
+                                monetStyle = state.monetStyle,
                                 onPick = vm::setStyle,
                                 onTheme = vm::setTheme,
+                                onMonet = { vm.go(Screen.MONET) },
+                                onBack = { vm.back() },
+                            )
+
+                            Screen.MONET -> MonetScreen(
+                                seed = state.monetSeed,
+                                style = state.monetStyle,
+                                dark = dark,
+                                onPick = vm::setMonet,
+                                onReset = vm::resetMonet,
                                 onBack = { vm.back() },
                             )
 
@@ -532,7 +545,7 @@ private fun RootPage(
 /** 页面层级：同级淡入淡出，跨级左右滑。 */
 private fun depthOf(screen: Screen): Int = when (screen) {
     Screen.RECORDS, Screen.LIBRARY, Screen.SETTINGS -> 0
-    Screen.STYLE, Screen.MODEL, Screen.TERMINAL, Screen.DOCK, Screen.READER, Screen.REVIEW, Screen.QUIZ -> 1
+    Screen.STYLE, Screen.MONET, Screen.MODEL, Screen.TERMINAL, Screen.DOCK, Screen.READER, Screen.REVIEW, Screen.QUIZ -> 1
     Screen.LESSON, Screen.PLAY -> 2
 }
 

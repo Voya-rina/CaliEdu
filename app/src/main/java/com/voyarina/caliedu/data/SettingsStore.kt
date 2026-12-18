@@ -196,6 +196,8 @@ class SettingsStore(private val context: Context) {
     private val keyQuizBar = booleanPreferencesKey("quiz_bar_toggle")
     private val keyAutoNext = longPreferencesKey("quiz_auto_next_ms")
     private val keyQuizSessions = stringPreferencesKey("quiz_sessions")
+    private val keyMonetSeed = stringPreferencesKey("monet_seed")
+    private val keyMonetStyle = stringPreferencesKey("monet_style")
 
     /** 解一次密要进 Keystore，而 DataStore 每次改风格/字号都会重新发一遍，缓存住省这趟。 */
     private var sealed: String? = null
@@ -224,6 +226,11 @@ class SettingsStore(private val context: Context) {
     val styleFlow: Flow<UiStyle> = context.dataStore.data.map { p -> UiStyle.of(p[keyStyle]) }
 
     val themeFlow: Flow<ThemeMode> = context.dataStore.data.map { p -> ThemeMode.of(p[keyTheme]) }
+
+    /** 应用内 Material You 的自定义种子色；没设置过为 null，用默认紫。 */
+    val monetSeedFlow: Flow<Int?> = context.dataStore.data.map { p -> Monet.parseHex(p[keyMonetSeed].orEmpty()) }
+
+    val monetStyleFlow: Flow<String> = context.dataStore.data.map { p -> Monet.normalizeStyle(p[keyMonetStyle]) }
 
     val scaleFlow: Flow<Float> = context.dataStore.data.map { p -> TextScale.snap(p[keyScale] ?: 1f) }
 
@@ -297,6 +304,20 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveTheme(mode: ThemeMode) {
         context.dataStore.edit { p -> p[keyTheme] = mode.key }
+    }
+
+    suspend fun saveMonet(seed: Int, style: String) {
+        context.dataStore.edit { p ->
+            p[keyMonetSeed] = Monet.hex(seed)
+            p[keyMonetStyle] = Monet.normalizeStyle(style)
+        }
+    }
+
+    suspend fun clearMonet() {
+        context.dataStore.edit { p ->
+            p.remove(keyMonetSeed)
+            p.remove(keyMonetStyle)
+        }
     }
 
     suspend fun saveScale(scale: Float) {
