@@ -19,9 +19,24 @@ object Monet {
     )
 
     val PRESETS = listOf(
-        0x3482FF, 0x6750A4, 0x1B6C4A, 0xB3261E, 0x9A4C00, 0x7D5260, 0x00658F, 0x6B5E00,
-        0x4A5C92, 0xC2185B, 0x2E7D32, 0xE65100, 0x00897B, 0x5E35B1, 0xD81B60, 0xF9A825,
+        0x2F6FED, // 蓝
+        0x4F5BD5, // 靛
+        0x6F4FB8, // 紫
+        0x9A3F8F, // 紫红
+        0xB23A6B, // 玫红
+        0xB33B30, // 红
+        0xC4512A, // 橙红
+        0xC26A1F, // 橙
+        0xB8860B, // 琥珀
+        0x8A7A00, // 橄榄
+        0x7A8F1F, // 黄绿
+        0x2F7D4A, // 绿
+        0x008577, // 青绿
+        0x66CCFF, // 亮天蓝
+        0x5F6B7A, // 中性灰蓝
+        0x7A5C61, // 灰粉棕
     )
+
 
     fun hex(rgb: Int): String = "#%06X".format(rgb and 0xFFFFFF)
 

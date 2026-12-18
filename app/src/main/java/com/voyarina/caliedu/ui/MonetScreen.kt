@@ -77,13 +77,13 @@ fun MonetScreen(
             Spacer(Modifier.height(20.dp))
 
             Group("种子色")
-            Monet.PRESETS.chunked(7).forEach { row ->
+            Monet.PRESETS.chunked(8).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     row.forEach { rgb ->
                         val selected = rgb == activeSeed
                         Box(
                             Modifier
-                                .size(34.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF000000 or rgb.toLong()), CircleShape)
                                 .then(if (selected) Modifier.border(2.dp, skin.text, CircleShape) else Modifier)
