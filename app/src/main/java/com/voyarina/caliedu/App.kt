@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -129,6 +130,13 @@ fun CaliEduApp(
         // 列表状态放在根层：进讲义时分页被移除，列表跟着销毁，回来才能停在原处。
         val readingListState = rememberLazyListState()
         val quizListState = rememberLazyListState()
+        // 从阅读器回来且这趟真改了进度：这份讲义已经顶到阅读列表最上面，
+        // 列表跟着滑回顶部，否则它可能落在当前可见范围之外。
+        LaunchedEffect(state.readingTopTick) {
+            if (state.readingTopTick <= 0) return@LaunchedEffect
+            withFrameNanos { }
+            runCatching { readingListState.animateScrollToItem(0) }
+        }
         val isRoot = state.screen == Screen.RECORDS ||
             state.screen == Screen.LIBRARY || state.screen == Screen.SETTINGS
         val visibleDock = remember(state.dockOrder, state.dockHidden) {
@@ -312,6 +320,7 @@ fun CaliEduApp(
                                     }
                                 },
                                 onSelect = vm::quizSelect,
+                                onClearQuestion = vm::quizClearCurrent,
                                 onSubmit = vm::quizSubmit,
                                 onReveal = vm::quizReveal,
                                 onSelfGrade = vm::quizSelfGrade,

@@ -278,6 +278,8 @@ data class UiState(
     val libSections: Map<String, Boolean> = emptyMap(),
     /** 资料页当前分支：0 阅读 / 1 答题。 */
     val libraryTab: Int = 0,
+    /** 从阅读器回来且这趟真的改了进度时自增；阅读列表据此滚回顶部。 */
+    val readingTopTick: Int = 0,
     val quizLibrary: QuizLibrary = QuizLibrary(),
     val quizBusy: Boolean = false,
     /** 可以同时挂起多轮刷题，未完成的在答题页置顶显示进度。 */
@@ -347,6 +349,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val filling = mutableMapOf<Int, Job>()
     /** 记录写满被淘汰时只提醒一次，否则每答一题弹一次。 */
     private var evictWarned = false
+    /** 打开讲义时的进度，返回资料页时用来判断这趟阅读有没有真的推进。 */
+    private var docEntryProgress = -1
 
     var state by mutableStateOf(UiState())
         private set
@@ -655,6 +659,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             persist()
             switchLesson()
             val backTo = state.lessonReturn
+            // 讲义这趟真的读进去了（进度和进来时不一样）：它已经被顶到阅读列表最上面，
+            // 这时候还停在旧滚动位置会看不见它，让资料页把列表滚回顶部。
+            val readProgress = maxOf(state.progress.idx, state.readingAt)
+            val scrollReadingTop = state.isDoc && docEntryProgress >= 0 &&
+                readProgress != docEntryProgress && backTo == Screen.LIBRARY && state.libraryTab == 0
+            docEntryProgress = -1
             state = state.copy(
                 screen = backTo,
                 // 出栈动画还有 280ms。这时候 lesson 的那几个可见字段一个都不能动：
@@ -670,6 +680,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 askOpen = false,
                 asking = false,
                 askMessages = emptyList(),
+                readingTopTick = if (scrollReadingTop) state.readingTopTick + 1 else state.readingTopTick,
             )
             seconds = 0
             askInput = ""
@@ -1267,6 +1278,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /** 清空当前这道题的作答记录：回到未作答；答错记进错题本的那条也一并撤掉。 */
+    fun quizClearCurrent() {
+        val s = activeSession() ?: return
+        val q = s.current ?: return
+        val rec = s.answerAt(s.index)
+        if (rec == null && !s.revealedNow) return
+        val list = s.answers.toMutableList()
+        list[s.index] = null
+        putSession(
+            s.copy(
+                answers = list,
+                selected = "",
+                revealed = s.revealed - s.index,
+                autoNext = false,
+                finished = false,
+                updatedAt = System.currentTimeMillis(),
+            )
+        )
+        if (rec != null && !rec.correct) {
+            val book = state.wrongBook.remove(q)
+            if (book != state.wrongBook) {
+                state = state.copy(wrongBook = book)
+                viewModelScope.launch { runCatching { store.saveWrongBook(book) } }
+            }
+        }
+        toast("本题记录已清空")
+    }
+
     /** 一轮做完后只重刷刚才错的那几道。 */
     fun quizRetryWrong() {
         val s = activeSession() ?: return
@@ -1527,6 +1566,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             mistakes = emptyList(),
             passed = emptySet(),
         )
+        docEntryProgress = 0
         saveRecord(record)
     }
 
@@ -2537,18 +2577,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val plan = doc?.plan ?: record.plan
         // 重新切过就用新切出来的正文：节号对不上旧的那一份，混着用会串页。
         val restored = doc?.contents ?: record.contents
+        // 讲义只有「读到哪」这一个进度：旧记录里可能只存了 readingAt，
+        // 取两者较大的，别让刚读的十几节退回去。
+        val startIdx = (if (record.isDoc) maxOf(record.cursor, record.readingAt) else record.cursor)
+            .coerceIn(0, maxOf(0, plan.steps.lastIndex))
         draft = ""
         state = state.copy(
             plan = plan,
             contents = restored,
             screen = Screen.LESSON,
             offline = record.offline,
-            // 讲义只有「读到哪」这一个进度：旧记录里可能只存了 readingAt，
-            // 取两者较大的，别让刚读的十几节退回去。
-            progress = Progress(
-                idx = (if (record.isDoc) maxOf(record.cursor, record.readingAt) else record.cursor)
-                    .coerceIn(0, maxOf(0, plan.steps.lastIndex))
-            ),
+            progress = Progress(idx = startIdx),
             feedback = null,
             notes = "",
             // 讲义即使标了「已读完」也直接回到正文；完结屏只对有问答的课程有意义。
@@ -2577,6 +2616,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
         askInput = ""
         askPartial = ""
+        docEntryProgress = if (record.isDoc) startIdx else -1
     }
 
     /**

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ViewAgenda
@@ -93,6 +94,7 @@ import kotlin.math.roundToInt
 fun QuizScreen(
     session: QuizSession?,
     onSelect: (String) -> Unit,
+    onClearQuestion: () -> Unit,
     onSubmit: (String?) -> Unit,
     onReveal: () -> Unit,
     onSelfGrade: (Boolean) -> Unit,
@@ -117,6 +119,7 @@ fun QuizScreen(
     val skin = LocalSkin.current
     var dirOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     if (session == null) {
         Box(Modifier.fillMaxSize().background(skin.bg), contentAlignment = Alignment.Center) {
             Text("没有正在做的题。", fontSize = skin.smallSize, color = skin.sub)
@@ -164,8 +167,8 @@ fun QuizScreen(
     val canNext = !session.finished && session.index < session.total - 1
 
     // 答对了停一会儿自动翻到下一题；中途手动翻走或切速读会取消。时长可在答题器设置里调。
-    LaunchedEffect(session.key, session.index, session.autoNext, session.currentAnswer?.correct, session.finished, session.quickRead, autoNextMs) {
-        if (autoNextMs > 0 && session.autoNext && session.currentAnswer?.correct == true && !session.finished && !session.quickRead) {
+    LaunchedEffect(session.key, session.index, session.autoNext, session.currentAnswer?.correct, session.finished, session.quickRead, autoNextMs, settingsOpen, confirmClear) {
+        if (!settingsOpen && !confirmClear && autoNextMs > 0 && session.autoNext && session.currentAnswer?.correct == true && !session.finished && !session.quickRead) {
             delay(autoNextMs)
             if (!turning) turnTo(1, true, bodyWidth.toFloat(), onNext)
         }
@@ -288,6 +291,7 @@ fun QuizScreen(
             quizBar = quizBar,
             autoNextMs = autoNextMs,
             finished = session.finished,
+            hasRecord = session.currentAnswer != null || session.revealedNow,
             onChangeScale = onScale,
             onCommitScale = onScaleCommit,
             onToggleQuickRead = {
@@ -296,6 +300,10 @@ fun QuizScreen(
             },
             onQuizBar = onQuizBar,
             onAutoNext = onAutoNext,
+            onAskClearQuestion = {
+                settingsOpen = false
+                confirmClear = true
+            },
             onExportRecord = {
                 settingsOpen = false
                 onExportRecord()
@@ -305,6 +313,19 @@ fun QuizScreen(
                 onCopyRecord()
             },
             onDismiss = { settingsOpen = false },
+        )
+    }
+
+    if (confirmClear) {
+        ConfirmDialog(
+            title = "清空本题记录",
+            message = "这道题的作答会清掉、回到未作答状态；答错记进错题本的那条也会一并撤掉。",
+            confirmText = "清空",
+            onConfirm = {
+                confirmClear = false
+                onClearQuestion()
+            },
+            onDismiss = { confirmClear = false },
         )
     }
 }
@@ -430,11 +451,13 @@ private fun QuizSettingsSheet(
     quizBar: Boolean,
     autoNextMs: Long,
     finished: Boolean,
+    hasRecord: Boolean,
     onChangeScale: (Float) -> Unit,
     onCommitScale: () -> Unit,
     onToggleQuickRead: () -> Unit,
     onQuizBar: (Boolean) -> Unit,
     onAutoNext: (Long) -> Unit,
+    onAskClearQuestion: () -> Unit,
     onExportRecord: () -> Unit,
     onCopyRecord: () -> Unit,
     onDismiss: () -> Unit,
@@ -478,6 +501,8 @@ private fun QuizSettingsSheet(
                 Spacer(Modifier.height(16.dp))
                 SectionLabel("答题")
                 SheetAutoNextRow(value = autoNextMs, onPick = onAutoNext)
+                Spacer(Modifier.height(2.dp))
+                ClearQuestionRow(enabled = hasRecord, onClick = onAskClearQuestion)
             }
 
             Spacer(Modifier.height(18.dp))
@@ -486,6 +511,32 @@ private fun QuizSettingsSheet(
             SheetRow("复制学习记录", onCopyRecord)
             Spacer(Modifier.height(26.dp))
         }
+    }
+}
+
+@Composable
+private fun ClearQuestionRow(enabled: Boolean, onClick: () -> Unit) {
+    val skin = LocalSkin.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(skin.radiusChoice))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "清空本题记录",
+            fontSize = skin.smallSize,
+            color = if (enabled) skin.wrong else skin.line,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            Icons.Rounded.DeleteOutline,
+            contentDescription = null,
+            tint = if (enabled) skin.wrong else skin.line,
+            modifier = Modifier.size(skin.ui(17f)),
+        )
     }
 }
 
