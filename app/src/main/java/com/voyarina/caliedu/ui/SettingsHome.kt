@@ -112,7 +112,7 @@ fun SettingsHome(
             SettingRow(
                 icon = Icons.AutoMirrored.Rounded.MenuBook,
                 title = "阅读器与答题器",
-                trailing = "字号 · 顶栏开关 · 自动跳转",
+                trailing = "",
                 onClick = onReaders,
             )
 
@@ -193,6 +193,7 @@ private fun SettingRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .clip(shape)
             .background(skin.surface, shape)
             .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
             .let { base -> if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base }
@@ -201,7 +202,14 @@ private fun SettingRow(
     ) {
         Icon(icon, contentDescription = null, tint = skin.accent, modifier = Modifier.size(19.dp))
         Spacer(Modifier.width(13.dp))
-        Text(title, fontSize = skin.bodySize, color = skin.text, modifier = Modifier.weight(1f))
+        Text(
+            title,
+            fontSize = skin.bodySize,
+            color = skin.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         if (accent) {
             Box(
                 Modifier
@@ -210,7 +218,7 @@ private fun SettingRow(
             )
             Spacer(Modifier.width(8.dp))
         }
-        Text(trailing, fontSize = skin.fs(12.5f), color = skin.sub)
+        if (trailing.isNotBlank()) Text(trailing, fontSize = skin.fs(12.5f), color = skin.sub)
         if (onClick != null) {
             Spacer(Modifier.width(4.dp))
             Icon(
@@ -235,6 +243,7 @@ internal fun ToggleRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .clip(shape)
             .background(skin.surface, shape)
             .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
             .clickable { onToggle(!checked) }
@@ -268,6 +277,7 @@ private fun RecentRuleRow(rule: String, onPick: (String) -> Unit) {
         Row(
             Modifier
                 .fillMaxWidth()
+                .clip(shape)
                 .background(skin.surface, shape)
                 .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
                 .clickable(role = Role.Button) { open = !open }
