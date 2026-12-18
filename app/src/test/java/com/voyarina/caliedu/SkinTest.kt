@@ -1,6 +1,7 @@
 package com.voyarina.caliedu
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import com.voyarina.caliedu.ui.UiStyle
 import com.voyarina.caliedu.ui.skinOf
 import org.junit.Assert.assertEquals
@@ -25,11 +26,12 @@ class SkinTest {
     }
 
     @Test
-    fun miuiUsesSystemBlueAndGroupedLayout() {
+    fun miuiFollowsMiuixPalette() {
         val s = skinOf(UiStyle.MIUI)
         assertEquals(UiStyle.MIUI, s.style)
-        assertEquals(Color(0xFF2E6BE6), s.accent)
+        assertEquals(Color(0xFF3482FF), s.accent)
         assertEquals(Color(0xFFFFFFFF), s.surface)
+        assertEquals(16.dp, s.radiusCard)
         assertFalse(s.justify)
         assertFalse(s.sectionBar)
         assertTrue(s.filledCorrect)
@@ -40,7 +42,16 @@ class SkinTest {
         val s = skinOf(UiStyle.MIUI, dark = true)
         assertNotEquals(s.bg, s.text)
         assertNotEquals(s.surface, s.text)
-        assertEquals(Color(0xFF6C9CFF), s.accent)
+        assertEquals(Color(0xFF277AF7), s.accent)
+    }
+
+    @Test
+    fun styleOrderAndPrintLabelMatchSettingsPage() {
+        assertEquals(
+            listOf(UiStyle.MATERIAL, UiStyle.MIUI, UiStyle.APPLE, UiStyle.PRINT),
+            UiStyle.entries,
+        )
+        assertEquals("阅读器", UiStyle.PRINT.label)
     }
 
     @Test

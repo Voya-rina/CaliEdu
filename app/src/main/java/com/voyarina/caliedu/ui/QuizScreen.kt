@@ -636,7 +636,11 @@ private fun QuestionBody(
                             isAnswer -> skin.accentSoft
                             isWrongPick -> skin.wrongSoft
                             chosen -> skin.accentSoft
-                            else -> if (skin.style == UiStyle.APPLE) skin.surface else skin.bg
+                            else -> when (skin.style) {
+                                UiStyle.APPLE -> skin.surface
+                                UiStyle.MIUI -> skin.codeBg
+                                else -> skin.bg
+                            }
                         }
                         val borderColor = when {
                             isAnswer -> skin.accent
@@ -1079,7 +1083,7 @@ private fun QuizFinished(
                         Modifier
                             .fillMaxWidth()
                             .background(skin.surface, shape)
-                            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+                            .skinBorder(skin, skin.line, shape)
                             .padding(horizontal = 13.dp, vertical = 11.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1331,7 +1335,7 @@ private fun QuickReadCard(
         Modifier
             .fillMaxWidth()
             .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+            .skinBorder(skin, skin.line, shape)
             .clip(shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp)

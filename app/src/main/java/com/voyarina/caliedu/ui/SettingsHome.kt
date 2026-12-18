@@ -1,5 +1,10 @@
 package com.voyarina.caliedu.ui
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,8 +44,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -204,7 +207,7 @@ private fun SettingRow(
             .fillMaxWidth()
             .clip(shape)
             .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+            .then(if (skin.style == UiStyle.MIUI) Modifier else Modifier.border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape))
             .let { base -> if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base }
             .padding(horizontal = 15.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -254,7 +257,7 @@ internal fun ToggleRow(
             .fillMaxWidth()
             .clip(shape)
             .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+            .then(if (skin.style == UiStyle.MIUI) Modifier else Modifier.border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape))
             .clickable { onToggle(!checked) }
             .padding(horizontal = 15.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -262,16 +265,7 @@ internal fun ToggleRow(
         Icon(icon, contentDescription = null, tint = skin.accent, modifier = Modifier.size(19.dp))
         Spacer(Modifier.width(13.dp))
         Text(title, fontSize = skin.bodySize, color = skin.text, modifier = Modifier.weight(1f))
-        Switch(
-            checked = checked,
-            onCheckedChange = onToggle,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = skin.onAccent,
-                checkedTrackColor = skin.accent,
-                uncheckedThumbColor = skin.sub,
-                uncheckedTrackColor = skin.codeBg,
-            ),
-        )
+        SkinSwitch(checked = checked, onCheckedChange = onToggle)
     }
 }
 
@@ -288,7 +282,7 @@ private fun RecentRuleRow(rule: String, onPick: (String) -> Unit) {
                 .fillMaxWidth()
                 .clip(shape)
                 .background(skin.surface, shape)
-                .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+                .then(if (skin.style == UiStyle.MIUI) Modifier else Modifier.border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape))
                 .clickable(role = Role.Button) { open = !open }
                 .padding(horizontal = 15.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -341,7 +335,7 @@ internal fun ScaleCard(scale: Float, onChange: (Float) -> Unit, onCommit: () -> 
         Modifier
             .fillMaxWidth()
             .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+            .then(if (skin.style == UiStyle.MIUI) Modifier else Modifier.border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape))
             .padding(horizontal = 15.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -441,7 +435,8 @@ private fun StyleCard(option: UiStyle, selected: Boolean, onClick: () -> Unit, s
     // 否则会出现外壳是 Material 的近白紫、里面的纸是纯白，两圈颜色对不上。
     val o = skinOf(option, dark)
     val shape = RoundedCornerShape(o.radiusCard)
-    Column(
+    val context = LocalContext.current
+    Row(
         Modifier
             .fillMaxWidth()
             .clip(shape)
@@ -449,20 +444,42 @@ private fun StyleCard(option: UiStyle, selected: Boolean, onClick: () -> Unit, s
             // 选中环也用这套皮肤自己的主色：否则会是「蓝环套紫卡」，两种配色打架。
             .border(if (selected) 2.dp else 1.dp, if (selected) o.accent else o.line, shape)
             .clickable(onClick = onClick)
-            .padding(12.dp),
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        StylePreviewPage(option, dark)
-        Spacer(Modifier.height(11.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+        StylePreviewPage(option, dark, Modifier.weight(0.46f))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                option.label,
+                fontSize = skin.bodySize * 1.05f,
+                fontWeight = FontWeight.Medium,
+                color = o.text,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(option.note, fontSize = skin.fs(12f), lineHeight = skin.fs(17f), color = o.sub)
+            if (option == UiStyle.MATERIAL) {
+                Spacer(Modifier.height(8.dp))
+                val pill = RoundedCornerShape(100.dp)
                 Text(
-                    option.label,
-                    fontSize = skin.bodySize,
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                    color = o.text,
+                    "系统取色 ↗",
+                    fontSize = skin.fs(11f),
+                    fontWeight = FontWeight.Medium,
+                    color = o.accentDeep,
+                    modifier = Modifier
+                        .clip(pill)
+                        .background(o.accentSoft, pill)
+                        .clickable {
+                            if (!openSystemMonetSettings(context)) {
+                                Toast.makeText(context, "没找到系统取色设置", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
                 )
-                Text(option.note, fontSize = skin.fs(11.5f), color = o.sub)
             }
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.size(skin.ui(20f)), contentAlignment = Alignment.Center) {
             if (selected) {
                 Box(
                     Modifier
@@ -477,22 +494,49 @@ private fun StyleCard(option: UiStyle, selected: Boolean, onClick: () -> Unit, s
     }
 }
 
+/** 依次尝试各家「壁纸与样式 / 主题色」入口，找到能响应的一家再跳。 */
+private fun openSystemMonetSettings(context: Context): Boolean {
+    val entries = listOf(
+        ComponentName("com.google.android.apps.wallpaper", "com.google.android.apps.wallpaper.picker.CustomizationPickerActivity"),
+        ComponentName("com.android.themepicker", "com.android.themepicker.ThemePickerActivity"),
+        ComponentName("com.android.settings", "com.android.settings.personalization.PersonalizationSettings"),
+        ComponentName("com.android.thememanager", "com.android.thememanager.ThemeSettingsActivity"),
+    )
+    val pm = context.packageManager
+    entries.forEach { entry ->
+        val intent = Intent().setComponent(entry).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+            runCatching { context.startActivity(intent) }.onSuccess { return true }
+        }
+    }
+    val fallback = Intent(Intent.ACTION_SET_WALLPAPER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return runCatching {
+        context.startActivity(fallback)
+        true
+    }.getOrDefault(false)
+}
+
 /**
  * 缩略页：不是画几条灰线，而是用那套皮肤真渲染一小段讲义
  * （标题 + 正文 + 语法高亮代码 + 选项），跟实际学习页同源。
  */
 @Composable
-private fun StylePreviewPage(option: UiStyle, dark: Boolean) {
+private fun StylePreviewPage(option: UiStyle, dark: Boolean, modifier: Modifier = Modifier) {
     val s = skinOf(option, dark)
-    val shape = RoundedCornerShape(if (s.pillChoices) 16.dp else 8.dp)
+    val shape = RoundedCornerShape(
+        when {
+            s.pillChoices -> 16.dp
+            s.style == UiStyle.MIUI -> 12.dp
+            else -> 8.dp
+        }
+    )
     Column(
-        Modifier
-            .fillMaxWidth()
-            .height(154.dp)
+        modifier
+            .height(128.dp)
             .clip(shape)
             .background(s.bg, shape)
-            .border(0.5.dp, s.line, shape)
-            .padding(12.dp)
+            .then(if (s.style == UiStyle.MIUI) Modifier else Modifier.border(0.5.dp, s.line, shape))
+            .padding(10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (s.sectionBar) {
@@ -505,7 +549,7 @@ private fun StylePreviewPage(option: UiStyle, dark: Boolean) {
                 Spacer(Modifier.width(6.dp))
             }
             Text(
-                "第 3 步 · else 后面为什么是 break",
+                "else 后面为什么是 break",
                 fontSize = s.fs(7.5f),
                 fontWeight = FontWeight.Bold,
                 color = if (s.style == UiStyle.PRINT) s.accentDeep else s.text,
@@ -513,38 +557,41 @@ private fun StylePreviewPage(option: UiStyle, dark: Boolean) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(5.dp))
         Text(
-            "缩进层级决定这行 break 挂在哪层循环上，写错就只跳出 if。",
+            "break 只跳出 if，不会跳出循环。",
             fontSize = s.fs(6.5f),
-            lineHeight = s.fs(9.5f),
+            lineHeight = s.fs(9f),
             color = s.text.copy(alpha = 0.85f),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Box(
             Modifier
                 .fillMaxWidth()
                 .background(s.codeBg, RoundedCornerShape(4.dp))
                 .border(if (s.codeBorder.alpha > 0f) 0.5.dp else 0.dp, s.codeBorder, RoundedCornerShape(4.dp))
-                .padding(horizontal = 6.dp, vertical = 5.dp)
+                .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
             Text(
                 text = CodeHi.highlight(
-                    "for row in rows:\n    if row[0] == 0:\n        break  # 只跳 if",
+                    "for row in rows:\n  if row[0] == 0:\n    break  # 只跳 if",
                     "python",
                     s,
                 ),
                 fontFamily = s.mono,
-                fontSize = s.fs(5.8f),
+                fontSize = s.fs(5.6f),
                 lineHeight = s.fs(8f),
+                softWrap = false,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             OptionPill(s, "只跳出 if", true)
-            OptionPill(s, "跳出整个 for", false)
+            OptionPill(s, "跳出 for", false)
         }
     }
 }

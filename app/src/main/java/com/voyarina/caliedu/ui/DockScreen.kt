@@ -26,8 +26,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -144,10 +142,12 @@ private fun DockConfigRow(
             .onSizeChanged { onRowHeight(it.height.toFloat()) }
             .offset { IntOffset(0, offsetY.roundToInt()) }
             .background(if (dragging) skin.accentSoft else skin.surface, shape)
-            .border(
-                if (dragging) 1.dp else if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp,
-                if (dragging) skin.accent else skin.line,
-                shape,
+            .then(
+                if (dragging || skin.style != UiStyle.MIUI) Modifier.border(
+                    if (dragging) 1.dp else if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp,
+                    if (dragging) skin.accent else skin.line,
+                    shape,
+                ) else Modifier
             )
             .pointerInput(item.key) {
                 detectDragGesturesAfterLongPress(
@@ -169,16 +169,7 @@ private fun DockConfigRow(
         DockArrow(Icons.Rounded.KeyboardArrowUp, "上移", canUp) { onMove(-1) }
         DockArrow(Icons.Rounded.KeyboardArrowDown, "下移", canDown) { onMove(1) }
         Spacer(Modifier.width(4.dp))
-        Switch(
-            checked = visible,
-            onCheckedChange = onVisible,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = skin.onAccent,
-                checkedTrackColor = skin.accent,
-                uncheckedThumbColor = skin.sub,
-                uncheckedTrackColor = skin.codeBg,
-            ),
-        )
+        SkinSwitch(checked = visible, onCheckedChange = onVisible)
     }
 }
 

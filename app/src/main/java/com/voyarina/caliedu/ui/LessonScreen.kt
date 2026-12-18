@@ -1160,19 +1160,31 @@ private fun QuestionCard(
             // 符号条在底栏：挨着输入框会被键盘顶来顶去，也会把「提交」挤到看不见。
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val canSubmit = !answered && !grading && chosen.isNotBlank()
+                val miui = skin.style == UiStyle.MIUI
+                val submitBg = when {
+                    !canSubmit -> skin.line
+                    miui -> skin.accent
+                    else -> skin.text
+                }
+                val submitFg = when {
+                    !canSubmit -> skin.sub
+                    miui -> skin.onAccent
+                    else -> skin.bg
+                }
                 Box(
                     Modifier
                         .background(
-                            if (!answered && !grading && chosen.isNotBlank()) skin.text else skin.line,
-                            RoundedCornerShape(if (skin.pillChoices) 100.dp else skin.radiusChoice),
+                            submitBg,
+                            RoundedCornerShape(if (skin.pillChoices) 100.dp else if (miui) 16.dp else skin.radiusChoice),
                         )
-                        .clickable(enabled = !answered && !grading && chosen.isNotBlank(), onClick = onSubmit)
+                        .clickable(enabled = canSubmit, onClick = onSubmit)
                         .padding(horizontal = 18.dp, vertical = 9.dp)
                 ) {
                     Text(
                         "提交",
                         fontSize = skin.smallSize,
-                        color = if (!answered && !grading && chosen.isNotBlank()) skin.bg else skin.sub,
+                        color = submitFg,
                     )
                 }
                 if (grading) {
@@ -1217,7 +1229,12 @@ private fun ChoiceRow(
         isAnswer && skin.filledCorrect -> skin.accent
         isAnswer -> skin.accentSoft
         isChosen && answered -> skin.wrongSoft
-        else -> if (skin.style == UiStyle.APPLE) skin.surface else skin.bg
+        // MIUI 的选项是 Miuix 的次级按钮：浅灰填充、无描边。
+        else -> when (skin.style) {
+            UiStyle.APPLE -> skin.surface
+            UiStyle.MIUI -> skin.codeBg
+            else -> skin.bg
+        }
     }
     val border = when {
         isAnswer && skin.filledCorrect -> skin.accent

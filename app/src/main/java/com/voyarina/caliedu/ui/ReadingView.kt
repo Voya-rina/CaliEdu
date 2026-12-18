@@ -81,7 +81,7 @@ fun ReadingView(
             val body = content?.blocks?.joinToString("\n\n") { it.md }.orEmpty()
             // 章名排在小节标题的上面：以前它跟着正文进来，反倒压在 7.1 这类小节标题底下
             val caption = captions[index]
-            Column(Modifier.padding(top = 18.dp)) {
+            Column(Modifier.padding(top = 26.dp)) {
                 if (caption != null) {
                     ChapterCaption(caption, skin, Modifier.padding(bottom = 6.dp))
                 }
@@ -152,14 +152,14 @@ fun ReadingView(
                         }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(18.dp))
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .height(1.dp)
                         .background(skin.line.copy(alpha = 0.5f))
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
             }
         }
 
@@ -176,7 +176,7 @@ private fun MissingBlock(waiting: Boolean, enabled: Boolean, onClick: () -> Unit
         Modifier
             .fillMaxWidth()
             .background(skin.codeBg.copy(alpha = 0.55f), shape)
-            .border(0.5.dp, skin.line, shape)
+            .skinBorder(skin, skin.line, shape)
             .clickable(enabled = enabled && !waiting, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,

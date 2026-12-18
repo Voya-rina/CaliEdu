@@ -44,9 +44,10 @@ fun SegmentedRow(
     onSelect: (Int) -> Unit,
 ) {
     val skin = LocalSkin.current
+    val miui = skin.style == UiStyle.MIUI
     val round = skin.pillChoices || pill
-    val outer = RoundedCornerShape(if (round) 100.dp else 10.dp)
-    val inner = RoundedCornerShape(if (round) 100.dp else 8.dp)
+    val outer = RoundedCornerShape(if (round) 100.dp else if (miui) 16.dp else 10.dp)
+    val inner = RoundedCornerShape(if (round) 100.dp else if (miui) 12.dp else 8.dp)
     val last = (options.size - 1).coerceAtLeast(0).toFloat()
     val target = (fraction ?: selected.toFloat()).coerceIn(0f, last)
     val pos by animateFloatAsState(
@@ -59,8 +60,9 @@ fun SegmentedRow(
         modifier
             .fillMaxWidth()
             .height(40.dp)
-            .background(skin.codeBg, outer)
-            .border(0.5.dp, skin.line, outer)
+            // MIUI 用 Miuix TabRow 的分层：轨道取页面底色，滑块取卡片色，不描边。
+            .background(if (miui) skin.bg else skin.codeBg, outer)
+            .then(if (miui) Modifier else Modifier.border(0.5.dp, skin.line, outer))
             .padding(3.dp)
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -72,8 +74,8 @@ fun SegmentedRow(
                     .fillMaxHeight()
                     .background(skin.surface, inner)
                     .then(
-                        if (skin.style != UiStyle.PRINT) Modifier.border(0.5.dp, skin.line, inner)
-                        else Modifier
+                        if (miui || skin.style == UiStyle.PRINT) Modifier
+                        else Modifier.border(0.5.dp, skin.line, inner)
                     )
             )
             Row(Modifier.fillMaxSize()) {

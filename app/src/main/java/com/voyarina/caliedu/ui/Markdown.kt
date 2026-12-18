@@ -28,6 +28,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Icon
@@ -1256,8 +1258,10 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
         else -> null
     }
     val codeLang = if (tag != null) "text" else lang
-    // 字符画（流程图、目录树）：一折行就全乱，所以不折、横着拖，另给一个放大镜。
-    val plain = isArtBlock(lang, code)
+    // 纯文本块（无语言标签或 text/txt/plain/plaintext）：默认按自动识别的结果，
+    // 右上角可手动在「代码逻辑（折行）」与「字符画逻辑（横向拖 + 放大）」之间切换。
+    val textBlock = tag == null && (lang.isBlank() || lang.trim().lowercase() in PLAIN_LANGS)
+    var artMode by remember(code, lang) { mutableStateOf(isArtBlock(lang, code)) }
     val shape = RoundedCornerShape(skin.radiusBlock)
     val decorated = Modifier
         .fillMaxWidth()
@@ -1290,7 +1294,23 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
                 )
             }
             Spacer(Modifier.weight(1f))
-            if (plain) {
+            if (textBlock) {
+                Box(
+                    Modifier
+                        .size(skin.ui(26f))
+                        .clickable { artMode = !artMode },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (artMode) Icons.Rounded.GridOn else Icons.Rounded.Code,
+                        contentDescription = if (artMode) "按代码逻辑处理" else "按字符画逻辑处理",
+                        tint = if (artMode) skin.accent else skin.sub,
+                        modifier = Modifier.size(skin.ui(15f)),
+                    )
+                }
+                Spacer(Modifier.width(2.dp))
+            }
+            if (artMode) {
                 Box(
                     Modifier
                         .size(skin.ui(26f))
@@ -1320,7 +1340,7 @@ private fun CodeBlock(lang: String, code: String, skin: Skin) {
             )
         }
         Spacer(Modifier.height(5.dp))
-        if (plain) {
+        if (artMode) {
             // 横向拖动而不是折行：字符画的每一列都得对齐，折一次就散了。
             // 也不走行排版：按格宽自己画，汉字占两格，竖线才落在作者写的那一列上。
             val art = rememberArt(code, skin, skin.fs(12.5f))

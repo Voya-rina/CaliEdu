@@ -24,8 +24,6 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -234,7 +232,7 @@ private fun UsageStrip(usage: DayUsage, skin: Skin) {
         Modifier
             .fillMaxWidth()
             .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+            .skinBorder(skin, skin.line, shape)
             .padding(15.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -262,7 +260,7 @@ private fun RelayNotes(skin: Skin) {
         Modifier
             .fillMaxWidth()
             .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+            .skinBorder(skin, skin.line, shape)
             .padding(15.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -348,16 +346,10 @@ private fun ToggleRow(
             Text(note, fontSize = skin.fs(11f), lineHeight = skin.fs(16f), color = skin.sub)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(
+        SkinSwitch(
             checked = checked && enabled,
             onCheckedChange = { if (enabled) onChange(it) },
             enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = skin.onAccent,
-                checkedTrackColor = skin.accent,
-                uncheckedThumbColor = skin.sub,
-                uncheckedTrackColor = skin.codeBg,
-            ),
         )
     }
 }

@@ -43,8 +43,9 @@ fun DockBar(
     onSelect: (DockItem) -> Unit,
 ) {
     val skin = LocalSkin.current
-    val outer = RoundedCornerShape(if (skin.pillChoices) 100.dp else 12.dp)
-    val inner = RoundedCornerShape(if (skin.pillChoices) 100.dp else 9.dp)
+    val miui = skin.style == UiStyle.MIUI
+    val outer = RoundedCornerShape(if (skin.pillChoices) 100.dp else if (miui) 18.dp else 12.dp)
+    val inner = RoundedCornerShape(if (skin.pillChoices) 100.dp else if (miui) 14.dp else 9.dp)
     val last = (items.size - 1).coerceAtLeast(0).toFloat()
     val pos = fraction.coerceIn(0f, last)
 
@@ -60,8 +61,8 @@ fun DockBar(
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 6.dp)
             .height(54.dp)
-            .background(skin.codeBg, outer)
-            .border(0.5.dp, skin.line, outer)
+            .background(if (miui) skin.bg else skin.codeBg, outer)
+            .then(if (miui) Modifier else Modifier.border(0.5.dp, skin.line, outer))
             .padding(4.dp)
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -73,8 +74,8 @@ fun DockBar(
                     .fillMaxHeight()
                     .background(skin.surface, inner)
                     .then(
-                        if (skin.style != UiStyle.PRINT) Modifier.border(0.5.dp, skin.line, inner)
-                        else Modifier
+                        if (miui || skin.style == UiStyle.PRINT) Modifier
+                        else Modifier.border(0.5.dp, skin.line, inner)
                     )
             )
             Row(Modifier.fillMaxSize()) {

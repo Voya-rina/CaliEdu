@@ -162,7 +162,7 @@ fun RelayScreen(
                 .fillMaxWidth()
                 .weight(1f)
                 .background(skin.surface, cardShape)
-                .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, cardShape)
+                .skinBorder(skin, skin.line, cardShape)
                 .padding(13.dp)
         ) {
             if (pasted.isEmpty()) {

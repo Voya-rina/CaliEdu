@@ -945,7 +945,7 @@ private fun RecordCard(
             .fillMaxWidth()
             .clip(shape)
             .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 1.dp, skin.line, shape)
+            .skinBorder(skin, skin.line, shape, fallback = 1.dp)
             .combinedClickable(
                 role = Role.Button,
                 onClick = onOpen,
@@ -1087,7 +1087,7 @@ private fun MistakeCard(
             .fillMaxWidth()
             .clip(shape)
             .background(if (fixed) skin.bg else skin.surface, shape)
-            .border(1.dp, skin.line, shape)
+            .skinBorder(skin, skin.line, shape, fallback = 1.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {

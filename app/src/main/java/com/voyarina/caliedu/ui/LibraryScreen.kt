@@ -14,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -672,7 +673,7 @@ private fun EmptyVaultHint(title: String, subtitle: String, onGuide: () -> Unit)
         Modifier
             .fillMaxWidth()
             .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+            .skinBorder(skin, skin.line, shape)
             .clickable(onClick = onGuide)
             .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1136,12 +1137,15 @@ private fun QuizFileCard(
     val ratio = if (session != null && session.total > 0) session.answered.toFloat() / session.total else 0f
 
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
             Modifier
                 .weight(1f)
+                .fillMaxHeight()
                 .background(if (active) skin.accentSoft else skin.surface, shape)
                 .border(
                     when {
@@ -1230,14 +1234,24 @@ private fun QuizFileCard(
             Column(
                 Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .background(skin.accentSoft, wrongShape)
-                    .border(0.75.dp, skin.accent.copy(alpha = 0.4f), wrongShape)
+                    .border(
+                        when {
+                            active -> 1.5.dp
+                            skin.borderWidth > 0.dp -> skin.borderWidth
+                            else -> 0.75.dp
+                        },
+                        skin.accent.copy(alpha = if (active) 0.65f else 0.4f),
+                        wrongShape,
+                    )
                     .clip(wrongShape)
-                    .clickable(onClick = onWrong)
-                    .padding(start = 11.dp, end = 12.dp, top = 9.dp, bottom = if (active) 5.dp else 9.dp),
+                    .clickable(onClick = onWrong),
             ) {
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 11.dp, end = 12.dp, top = 9.dp, bottom = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
@@ -1270,12 +1284,12 @@ private fun QuizFileCard(
                         maxLines = 1,
                     )
                 }
-                Spacer(Modifier.height(5.dp))
                 val barShape = RoundedCornerShape(100.dp)
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
+                        .padding(start = 12.dp, end = 12.dp, bottom = 9.dp)
+                        .height(5.dp)
                         .background(skin.accent.copy(alpha = 0.2f), barShape)
                 ) {
                     Box(
@@ -1396,7 +1410,7 @@ private fun EntryCard(
             .fillMaxWidth()
             .clip(shape)
             .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 1.dp, skin.line, shape)
+            .skinBorder(skin, skin.line, shape, fallback = 1.dp)
             .combinedClickable(
                 onClickLabel = null,
                 role = Role.Button,

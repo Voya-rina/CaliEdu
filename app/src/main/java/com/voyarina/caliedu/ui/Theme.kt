@@ -1,5 +1,6 @@
 package com.voyarina.caliedu.ui
 
+import androidx.compose.foundation.border
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -9,7 +10,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -18,10 +21,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 enum class UiStyle(val key: String, val label: String, val note: String) {
-    PRINT("print", "md2pdf 版式", "白纸、蓝标、印刷行距"),
-    APPLE("apple", "Apple", "分组底、留白、系统蓝"),
     MATERIAL("material", "Material You", "大圆角、色调层"),
-    MIUI("miui", "MIUI", "浅灰分组、系统蓝"),
+    MIUI("miui", "MIUI", "浅灰分组、HyperOS 蓝"),
+    APPLE("apple", "Apple", "分组底、留白、系统蓝"),
+    PRINT("print", "阅读器", "白纸、蓝标、印刷行距"),
     ;
 
     companion object {
@@ -220,42 +223,43 @@ private val MaterialSkin = Skin(
 )
 
 /**
- * MIUI：浅灰底 + 白卡 + 系统蓝，圆角比 Material 小、无描边，靠色层分组。
- * 主色取 MIUI 默认主题蓝而不是小米品牌橙——跟系统控件的选中态一致。
+ * MIUI：照 Miuix（HyperOS，TeishuCan 用的那套）默认色板来。
+ * 页面底是 surface 的 #F7F7F7，卡片是 surfaceContainer 的白，主色 #3482FF；
+ * 圆角跟 Miuix 的 Card/Button 一致取 16dp，字号按 main 17 / body1 16 / body2 14 的梯度。
  */
 private val MiuiSkin = Skin(
     style = UiStyle.MIUI,
-    bg = Color(0xFFF7F7F8),
+    bg = Color(0xFFF7F7F7),
     surface = Color(0xFFFFFFFF),
-    text = Color(0xFF1A1A1C),
-    sub = Color(0xFF8A8A8F),
-    line = Color(0xFFE5E5E7),
-    accent = Color(0xFF2E6BE6),
-    accentDeep = Color(0xFF1A55C4),
-    accentSoft = Color(0xFFE8F0FE),
+    text = Color(0xFF000000),
+    sub = Color(0x99000000),
+    line = Color(0xFFE0E0E0),
+    accent = Color(0xFF3482FF),
+    accentDeep = Color(0xFF3482FF),
+    accentSoft = Color(0xFFEAF2FF),
     onAccent = Color(0xFFFFFFFF),
-    wrong = Color(0xFFE34D4D),
-    wrongSoft = Color(0xFFFFEFEF),
-    amber = Color(0xFFA96600),
-    amberSoft = Color(0xFFFFF6E6),
-    okSoft = Color(0xFFE7F7ED),
-    codeBg = Color(0xFFF4F5F7),
+    wrong = Color(0xFFE94634),
+    wrongSoft = Color(0xFFFDF6F4),
+    amber = Color(0xFFB36B00),
+    amberSoft = Color(0xFFFFF7E8),
+    okSoft = Color(0xFFE8F8EE),
+    codeBg = Color(0xFFF0F0F0),
     codeBorder = Color(0x00000000),
-    codePlain = Color(0xFF1A1A1C),
+    codePlain = Color(0xFF000000),
     codeKw = Color(0xFF8B31C4),
     codeStr = Color(0xFF0B7A4B),
     codeNum = Color(0xFFA96600),
-    codeCmt = Color(0xFF8A8A8F),
+    codeCmt = Color(0xFF808080),
     codeFn = Color(0xFF0B6FA8),
-    radiusCard = 14.dp,
-    radiusBlock = 10.dp,
-    radiusChoice = 10.dp,
+    radiusCard = 16.dp,
+    radiusBlock = 12.dp,
+    radiusChoice = 16.dp,
     borderWidth = 0.dp,
-    bodySize = 15.5.sp,
-    bodyLine = 24.sp,
-    smallSize = 13.sp,
-    stepTitleSize = 21.sp,
-    heroSize = 28.sp,
+    bodySize = 16.sp,
+    bodyLine = 25.sp,
+    smallSize = 14.sp,
+    stepTitleSize = 20.sp,
+    heroSize = 24.sp,
     stepTitleWeight = FontWeight.Medium,
     justify = false,
     sectionBar = false,
@@ -345,23 +349,23 @@ private val MaterialDark = MaterialSkin.copy(
 )
 
 private val MiuiDark = MiuiSkin.copy(
-    bg = Color(0xFF121316),
-    surface = Color(0xFF1E1F22),
-    text = Color(0xFFF2F2F4),
-    sub = Color(0xFF9A9AA0),
-    line = Color(0xFF2E2F33),
-    accent = Color(0xFF6C9CFF),
-    accentDeep = Color(0xFFA8C7FF),
-    accentSoft = Color(0xFF1E2B45),
-    onAccent = Color(0xFF0B1220),
-    wrong = Color(0xFFFF6B6B),
-    wrongSoft = Color(0xFF3A1D1D),
-    amber = Color(0xFFFFC56B),
+    // Miuix 深色：页面底 surface 是纯黑，卡片 surfaceContainer 是 #242424。
+    bg = Color(0xFF000000),
+    surface = Color(0xFF242424),
+    text = Color(0xFFF2F2F2),
+    sub = Color(0x99FFFFFF),
+    line = Color(0xFF393939),
+    accent = Color(0xFF277AF7),
+    accentDeep = Color(0xFF4788FF),
+    accentSoft = Color(0xFF2B3B54),
+    onAccent = Color(0xFFFFFFFF),
+    wrong = Color(0xFFF12522),
+    wrongSoft = Color(0xFF2E0603),
+    amber = Color(0xFFFFB95C),
     amberSoft = Color(0xFF33270D),
-    okSoft = Color(0xFF122C1D),
-    codeBg = Color(0xFF24252A),
-    codeBorder = Color(0xFF33353B),
-    codePlain = Color(0xFFECECF0),
+    okSoft = Color(0xFF12301E),
+    codeBg = Color(0xFF2D2D2D),
+    codePlain = Color(0xFFF2F2F2),
     codeKw = Color(0xFFC9A0FF),
     codeStr = Color(0xFF7FD6A0),
     codeNum = Color(0xFFF5C77E),
@@ -375,6 +379,14 @@ fun skinOf(style: UiStyle, dark: Boolean = false): Skin = when (style) {
     UiStyle.MATERIAL -> if (dark) MaterialDark else MaterialSkin
     UiStyle.MIUI -> if (dark) MiuiDark else MiuiSkin
 }
+
+/**
+ * 卡片描边：MIUI（Miuix/HyperOS）靠白卡压在浅灰底上分层，不画描边；
+ * 其余风格仍按皮肤描边宽度走，[fallback] 是没有指定描边宽度时的默认值。
+ */
+fun Modifier.skinBorder(skin: Skin, color: Color, shape: Shape, fallback: Dp = 0.5.dp): Modifier =
+    if (skin.style == UiStyle.MIUI) this
+    else border(if (skin.borderWidth > 0.dp) skin.borderWidth else fallback, color, shape)
 
 val LocalSkin = staticCompositionLocalOf { PrintSkin }
 

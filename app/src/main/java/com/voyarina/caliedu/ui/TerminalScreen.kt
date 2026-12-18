@@ -194,7 +194,7 @@ fun TerminalScreen(onBack: () -> Unit) {
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 10.dp)
                 .background(skin.codeBg, RoundedCornerShape(skin.radiusCard))
-                .border(0.5.dp, skin.line, RoundedCornerShape(skin.radiusCard))
+                .skinBorder(skin, skin.line, RoundedCornerShape(skin.radiusCard))
                 .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

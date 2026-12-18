@@ -24,8 +24,6 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -98,7 +96,7 @@ private fun AutoNextCard(value: Long, onPick: (Long) -> Unit) {
         Modifier
             .fillMaxWidth()
             .background(skin.surface, shape)
-            .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
+            .then(if (skin.style == UiStyle.MIUI) Modifier else Modifier.border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape))
             .padding(horizontal = 15.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -203,16 +201,7 @@ internal fun SheetToggleRow(label: String, checked: Boolean, onToggle: (Boolean)
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, fontSize = skin.smallSize, color = skin.text, modifier = Modifier.weight(1f))
-        Switch(
-            checked = checked,
-            onCheckedChange = onToggle,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = skin.onAccent,
-                checkedTrackColor = skin.accent,
-                uncheckedThumbColor = skin.sub,
-                uncheckedTrackColor = skin.codeBg,
-            ),
-        )
+        SkinSwitch(checked = checked, onCheckedChange = onToggle)
     }
 }
 
