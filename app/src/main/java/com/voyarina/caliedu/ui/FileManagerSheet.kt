@@ -2,6 +2,17 @@ package com.voyarina.caliedu.ui
 
 import android.content.Context
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,26 +22,36 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -38,13 +59,18 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -217,6 +243,41 @@ internal fun buildManagedFileTree(context: Context, library: PdfLibrary, quizLib
     return roots
 }
 
+private enum class FileSortField(val label: String) {
+    NAME("名称"),
+    DATE("日期"),
+    SIZE("大小"),
+}
+
+private fun folderModified(folder: ManagedFolder): Long = maxOf(
+    folder.files.maxOfOrNull { it.modified } ?: 0L,
+    folder.folders.maxOfOrNull { folderModified(it) } ?: 0L,
+)
+
+private fun folderSize(folder: ManagedFolder): Long =
+    folder.files.sumOf { it.size } + folder.folders.sumOf { folderSize(it) }
+
+private fun sortManagedTree(folders: List<ManagedFolder>, field: FileSortField, ascending: Boolean): List<ManagedFolder> {
+    val folderCmp: Comparator<ManagedFolder> = when (field) {
+        FileSortField.NAME -> compareBy<ManagedFolder> { it.name.lowercase() }
+        FileSortField.DATE -> compareBy<ManagedFolder> { folderModified(it) }
+        FileSortField.SIZE -> compareBy<ManagedFolder> { folderSize(it) }
+    }
+    val fileCmp: Comparator<ManagedFile> = when (field) {
+        FileSortField.NAME -> compareBy<ManagedFile> { it.name.lowercase() }
+        FileSortField.DATE -> compareBy<ManagedFile> { it.modified }
+        FileSortField.SIZE -> compareBy<ManagedFile> { it.size }
+    }
+    val fc = if (ascending) folderCmp else folderCmp.reversed()
+    val flc = if (ascending) fileCmp else fileCmp.reversed()
+    return folders.sortedWith(fc).map { folder ->
+        folder.copy(
+            folders = sortManagedTree(folder.folders, field, ascending),
+            files = folder.files.sortedWith(flc),
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun VaultFileManagerSheet(
@@ -230,22 +291,30 @@ internal fun VaultFileManagerSheet(
     val skin = LocalSkin.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var trail by remember { mutableStateOf(listOf<String>()) }
-    val crumbs = remember(roots, trail) {
+    var treeMode by remember { mutableStateOf(false) }
+    var sortField by remember { mutableStateOf(FileSortField.NAME) }
+    var sortAscending by remember { mutableStateOf(true) }
+    var sortOpen by remember { mutableStateOf(false) }
+    var collapsed by remember { mutableStateOf(setOf<String>()) }
+
+    // 只展开到状态栏下沿，别把系统状态栏/任务栏盖住
+    val density = LocalDensity.current
+    val topInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    val sheetHeight = (LocalConfiguration.current.screenHeightDp.dp - topInset - 36.dp).coerceAtLeast(300.dp)
+
+    val sortedRoots = remember(roots, sortField, sortAscending) { sortManagedTree(roots, sortField, sortAscending) }
+    fun resolveTrail(names: List<String>): List<ManagedFolder> {
         val out = mutableListOf<ManagedFolder>()
-        var pool = roots
-        for (name in trail) {
+        var pool = sortedRoots
+        for (name in names) {
             val hit = pool.firstOrNull { it.name == name } ?: break
             out += hit
             pool = hit.folders
         }
-        out
+        return out
     }
-    val current = crumbs.lastOrNull()
-    val folders = current?.folders ?: roots
-    val files = current?.files.orEmpty()
-    val listState = rememberLazyListState()
-    val total by remember(roots) { androidx.compose.runtime.derivedStateOf { managedFileCount(roots) } }
-    LaunchedEffect(crumbs.size, current?.name) { listState.scrollToItem(0) }
+    val crumbs = remember(sortedRoots, trail) { resolveTrail(trail) }
+    val total = remember(roots) { managedFileCount(roots) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -260,94 +329,199 @@ internal fun VaultFileManagerSheet(
         Column(
             Modifier
                 .fillMaxWidth()
-                .fillMaxHeight()
+                .height(sheetHeight)
                 .padding(horizontal = 22.dp)
-                .padding(bottom = 18.dp)
+                .padding(bottom = 16.dp)
         ) {
-            Row(verticalAlignment = Alignment.Top) {
-                Row(
-                    Modifier.weight(1f),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    Text(
-                        "文件管理",
-                        fontSize = skin.bodySize,
-                        fontWeight = FontWeight.Medium,
-                        color = skin.text,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "$total 个文件",
-                        fontSize = skin.fs(11.5f),
-                        color = skin.sub,
-                        modifier = Modifier.padding(bottom = 2.dp),
-                    )
-                }
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    HeaderPill("重新扫描", background = skin.codeBg, foreground = skin.accentDeep, onClick = onRescan)
-                    HeaderPill("复制路径", background = skin.accent, foreground = skin.onAccent, onClick = onCopy)
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "文件管理",
+                    fontSize = skin.bodySize,
+                    fontWeight = FontWeight.Medium,
+                    color = skin.text,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "$total 个文件",
+                    fontSize = skin.fs(12f),
+                    color = skin.sub,
+                )
+                Spacer(Modifier.weight(1f))
+                HeaderPill("复制路径", background = skin.codeBg, foreground = skin.accentDeep, onClick = onCopy)
+                Spacer(Modifier.width(8.dp))
+                HeaderPill("刷新", background = skin.accent, foreground = skin.onAccent, onClick = onRescan)
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                rootPath,
-                fontSize = skin.fs(10.5f),
-                lineHeight = skin.fs(15f),
-                color = skin.sub,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(10.dp))
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().padding(top = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CrumbText("全部", selected = crumbs.isEmpty()) { trail = emptyList() }
-                crumbs.forEachIndexed { index, folder ->
-                    Text("  ›  ", fontSize = skin.fs(11.5f), color = skin.sub)
-                    CrumbText(folder.name, selected = index == crumbs.lastIndex) {
-                        trail = crumbs.take(index + 1).map { it.name }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (folders.isEmpty() && files.isEmpty()) {
-                    item {
-                        Text(
-                            "这个文件夹里还没有文件",
-                            fontSize = skin.fs(12f),
-                            color = skin.sub,
-                            modifier = Modifier.padding(vertical = 18.dp),
-                        )
-                    }
-                }
-                items(folders, key = { "d-${it.name}-${it.path}" }) { folder ->
-                    ManagedFolderRow(folder) {
-                        trail = crumbs.map { it.name } + folder.name
-                    }
-                }
-                items(files, key = { "f-${it.target.location}-${it.name}" }) { file ->
-                    ManagedFileRow(file) { onDelete(file.target) }
-                }
-                item {
+                if (treeMode) {
                     Text(
-                        "这里按路径列出 CaliEdu 自己目录和导入文件夹里的真实文件；删掉就找不回来了。导入的文件夹如果系统不给写权限，会提示去文件管理器里处理。",
-                        fontSize = skin.fs(11f),
-                        lineHeight = skin.fs(17f),
-                        color = skin.sub,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+                        "全部目录",
+                        fontSize = skin.fs(12.5f),
+                        fontWeight = FontWeight.Medium,
+                        color = skin.text,
+                        modifier = Modifier.weight(1f).padding(start = 4.dp),
                     )
+                } else {
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CrumbText("全部", selected = crumbs.isEmpty()) { trail = emptyList() }
+                        crumbs.forEachIndexed { index, folder ->
+                            Text("  ›  ", fontSize = skin.fs(12f), color = skin.sub)
+                            CrumbText(folder.name, selected = index == crumbs.lastIndex) {
+                                trail = crumbs.take(index + 1).map { it.name }
+                            }
+                        }
+                    }
+                }
+                Box {
+                    FileToolButton(Icons.Rounded.Sort, "排序方式") { sortOpen = true }
+                    DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }, containerColor = skin.surface) {
+                        Text(
+                            "排序方式",
+                            fontSize = skin.fs(11f),
+                            color = skin.sub,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                        FileSortField.entries.forEach { field ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        field.label,
+                                        fontSize = skin.fs(13f),
+                                        color = if (field == sortField) skin.accentDeep else skin.text,
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (field == sortField) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = skin.accent, modifier = Modifier.size(skin.ui(16f)))
+                                    }
+                                },
+                                onClick = { sortField = field },
+                            )
+                        }
+                        HorizontalDivider(color = skin.line, modifier = Modifier.padding(vertical = 4.dp))
+                        listOf(true to "正向", false to "逆向").forEach { (asc, label) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        label,
+                                        fontSize = skin.fs(13f),
+                                        color = if (asc == sortAscending) skin.accentDeep else skin.text,
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (asc == sortAscending) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = skin.accent, modifier = Modifier.size(skin.ui(16f)))
+                                    }
+                                },
+                                onClick = { sortAscending = asc },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                FileToolButton(
+                    icon = if (treeMode) Icons.Rounded.FolderOpen else Icons.Rounded.AccountTree,
+                    description = if (treeMode) "切换为文件夹视图" else "切换为目录视图",
+                ) { treeMode = !treeMode }
+            }
+            Spacer(Modifier.height(10.dp))
+            AnimatedContent(
+                targetState = treeMode,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    val enter = slideInHorizontally(tween(260)) { if (targetState) it / 8 else -it / 8 } + fadeIn(tween(200))
+                    val exit = slideOutHorizontally(tween(220)) { if (targetState) -it / 10 else it / 10 } + fadeOut(tween(140))
+                    enter.togetherWith(exit)
+                },
+                label = "fileManagerMode",
+            ) { isTree ->
+                if (isTree) {
+                    val treeListState = rememberLazyListState()
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        state = treeListState,
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (sortedRoots.isEmpty()) {
+                            item {
+                                Text(
+                                    "还没有文件",
+                                    fontSize = skin.fs(12f),
+                                    color = skin.sub,
+                                    modifier = Modifier.padding(vertical = 18.dp),
+                                )
+                            }
+                        }
+                        itemsIndexed(
+                            sortedRoots,
+                            key = { index, folder -> "root:$index:${folder.name}|${folder.path}" },
+                        ) { index, folder ->
+                            val rootKey = "root:$index:${folder.name}|${folder.path}"
+                            TreeFolderBlock(
+                                folder = folder,
+                                nodeKey = rootKey,
+                                depth = 0,
+                                collapsed = collapsed,
+                                onToggle = { keyValue ->
+                                    collapsed = if (keyValue in collapsed) collapsed - keyValue else collapsed + keyValue
+                                },
+                                onDelete = onDelete,
+                            )
+                        }
+                        item(key = "footer") { FileManagerFooter(rootPath) }
+                    }
+                } else {
+                    AnimatedContent(
+                        targetState = trail,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            val deeper = targetState.size > initialState.size
+                            if (deeper) {
+                                (slideInHorizontally(tween(280)) { it / 3 } + fadeIn(tween(200)))
+                                    .togetherWith(slideOutHorizontally(tween(240)) { -it / 4 } + fadeOut(tween(140)))
+                            } else {
+                                (slideInHorizontally(tween(280)) { -it / 3 } + fadeIn(tween(200)))
+                                    .togetherWith(slideOutHorizontally(tween(240)) { it / 4 } + fadeOut(tween(140)))
+                            }
+                        },
+                        label = "fileExplorer",
+                    ) { trailState ->
+                        val path = resolveTrail(trailState)
+                        val current = path.lastOrNull()
+                        val subFolders = current?.folders ?: sortedRoots
+                        val subFiles = current?.files.orEmpty()
+                        val pageListState = rememberLazyListState()
+                        LazyColumn(
+                            Modifier.fillMaxSize(),
+                            state = pageListState,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            if (subFolders.isEmpty() && subFiles.isEmpty()) {
+                                item {
+                                    Text(
+                                        "这个文件夹里还没有文件",
+                                        fontSize = skin.fs(12f),
+                                        color = skin.sub,
+                                        modifier = Modifier.padding(vertical = 18.dp),
+                                    )
+                                }
+                            }
+                            items(subFolders, key = { "d-${it.path}|${it.name}" }) { folder ->
+                                ManagedFolderRow(folder, depth = 0, expanded = null) {
+                                    trail = path.map { it.name } + folder.name
+                                }
+                            }
+                            items(subFiles, key = { "f-${it.target.location}|${it.name}" }) { file ->
+                                ManagedFileRow(file, depth = 0) { onDelete(file.target) }
+                            }
+                            item(key = "footer") { FileManagerFooter(rootPath) }
+                        }
+                    }
                 }
             }
         }
@@ -355,18 +529,116 @@ internal fun VaultFileManagerSheet(
 }
 
 @Composable
+private fun TreeFolderBlock(
+    folder: ManagedFolder,
+    nodeKey: String,
+    depth: Int,
+    collapsed: Set<String>,
+    onToggle: (String) -> Unit,
+    onDelete: (ManagedFileTarget) -> Unit,
+) {
+    val expanded = nodeKey !in collapsed
+    val hasChildren = folder.folders.isNotEmpty() || folder.files.isNotEmpty()
+    Column(Modifier.fillMaxWidth()) {
+        ManagedFolderRow(
+            folder = folder,
+            depth = depth,
+            expanded = if (hasChildren) expanded else null,
+            onClick = { if (hasChildren) onToggle(nodeKey) },
+        )
+        AnimatedVisibility(
+            visible = expanded && hasChildren,
+            enter = expandVertically(animationSpec = tween(240)) + fadeIn(tween(180)),
+            exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(tween(120)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(top = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                folder.folders.forEachIndexed { index, child ->
+                    val childKey = "$nodeKey/$index:${child.name}"
+                    key(childKey) {
+                        TreeFolderBlock(
+                            folder = child,
+                            nodeKey = childKey,
+                            depth = depth + 1,
+                            collapsed = collapsed,
+                            onToggle = onToggle,
+                            onDelete = onDelete,
+                        )
+                    }
+                }
+                folder.files.forEachIndexed { index, file ->
+                    key("$nodeKey|f$index:${file.name}") {
+                        ManagedFileRow(file, depth = depth + 1) { onDelete(file.target) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileManagerFooter(rootPath: String) {
+    val skin = LocalSkin.current
+    Column(Modifier.padding(top = 10.dp, bottom = 12.dp)) {
+        Text(
+            "路径：$rootPath",
+            fontSize = skin.fs(10.5f),
+            lineHeight = skin.fs(15f),
+            color = skin.sub,
+            fontFamily = FontFamily.Monospace,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "这里按路径列出 CaliEdu 自己目录和导入文件夹里的真实文件；删掉就找不回来了。导入的文件夹如果系统不给写权限，会提示去文件管理器里处理。",
+            fontSize = skin.fs(11f),
+            lineHeight = skin.fs(17f),
+            color = skin.sub,
+        )
+    }
+}
+
+@Composable
 private fun HeaderPill(label: String, background: Color, foreground: Color, onClick: () -> Unit) {
     val skin = LocalSkin.current
-    Text(
-        label,
-        fontSize = skin.fs(11f),
-        color = foreground,
-        modifier = Modifier
+    Box(
+        Modifier
+            .heightIn(min = 38.dp)
             .clip(RoundedCornerShape(100.dp))
             .background(background)
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 5.dp),
-    )
+            .padding(horizontal = 15.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = skin.fs(12.5f),
+            fontWeight = FontWeight.Medium,
+            color = foreground,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun FileToolButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    val skin = LocalSkin.current
+    Box(
+        Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(skin.codeBg)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = description,
+            tint = skin.accentDeep,
+            modifier = Modifier.size(skin.ui(21f)),
+        )
+    }
 }
 
 @Composable
@@ -374,53 +646,64 @@ private fun CrumbText(label: String, selected: Boolean, onClick: () -> Unit) {
     val skin = LocalSkin.current
     Text(
         label,
-        fontSize = skin.fs(11.5f),
+        fontSize = skin.fs(12.5f),
         fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
         color = if (selected) skin.text else skin.accentDeep,
         maxLines = 1,
         modifier = Modifier
             .clip(RoundedCornerShape(100.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
     )
 }
 
 @Composable
-private fun ManagedFolderRow(folder: ManagedFolder, onClick: () -> Unit) {
+private fun ManagedFolderRow(
+    folder: ManagedFolder,
+    depth: Int,
+    expanded: Boolean?,
+    onClick: () -> Unit,
+) {
     val skin = LocalSkin.current
     val shape = RoundedCornerShape(skin.radiusCard)
+    val angle by animateFloatAsState(
+        targetValue = if (expanded == true) 90f else 0f,
+        animationSpec = tween(220),
+        label = "fileFolderAngle",
+    )
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(start = (depth * 18).dp)
             .clip(shape)
             .background(skin.surface, shape)
             .border(if (skin.borderWidth > 0.dp) skin.borderWidth else 0.5.dp, skin.line, shape)
             .clickable(onClick = onClick)
-            .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 11.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(30.dp).background(skin.accentSoft, RoundedCornerShape(8.dp)),
+            Modifier.size(32.dp).background(skin.accentSoft, RoundedCornerShape(9.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 Icons.Rounded.FolderOpen,
                 contentDescription = null,
                 tint = skin.accent,
-                modifier = Modifier.size(skin.ui(16f)),
+                modifier = Modifier.size(skin.ui(17f)),
             )
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 folder.name,
-                fontSize = skin.fs(12.5f),
+                fontSize = skin.fs(13f),
                 fontWeight = FontWeight.Medium,
                 color = skin.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (folder.path.isNotBlank()) {
+            if (depth == 0 && folder.path.isNotBlank()) {
                 Text(
                     folder.path,
                     fontSize = skin.fs(10.5f),
@@ -433,29 +716,34 @@ private fun ManagedFolderRow(folder: ManagedFolder, onClick: () -> Unit) {
         Spacer(Modifier.width(8.dp))
         Text(
             "${folder.files.size + managedFileCount(folder.folders)} 个文件",
-            fontSize = skin.fs(10.5f),
+            fontSize = skin.fs(11f),
             color = skin.sub,
         )
         Icon(
             Icons.Rounded.ChevronRight,
             contentDescription = null,
             tint = skin.sub,
-            modifier = Modifier.size(skin.ui(17f)),
+            modifier = Modifier
+                .size(skin.ui(19f))
+                .then(
+                    if (expanded != null) Modifier.rotate(angle) else Modifier
+                ),
         )
     }
 }
 
 @Composable
-private fun ManagedFileRow(file: ManagedFile, onDelete: () -> Unit) {
+private fun ManagedFileRow(file: ManagedFile, depth: Int, onDelete: () -> Unit) {
     val skin = LocalSkin.current
     val shape = RoundedCornerShape(skin.radiusCard)
     val name = file.name
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(start = (depth * 18).dp)
             .clip(shape)
             .background(skin.surface, shape)
-            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 11.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -466,13 +754,13 @@ private fun ManagedFileRow(file: ManagedFile, onDelete: () -> Unit) {
             },
             contentDescription = null,
             tint = skin.accent,
-            modifier = Modifier.size(skin.ui(17f)),
+            modifier = Modifier.size(skin.ui(18f)),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 name,
-                fontSize = skin.fs(12.5f),
+                fontSize = skin.fs(13f),
                 color = skin.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -484,7 +772,7 @@ private fun ManagedFileRow(file: ManagedFile, onDelete: () -> Unit) {
                     append(formatTime(file.modified))
                     if (file.target is ManagedFileTarget.Imported) append(" · 导入文件夹")
                 },
-                fontSize = skin.fs(10.5f),
+                fontSize = skin.fs(11f),
                 color = skin.sub,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -492,7 +780,7 @@ private fun ManagedFileRow(file: ManagedFile, onDelete: () -> Unit) {
         }
         Box(
             Modifier
-                .size(36.dp)
+                .size(42.dp)
                 .clip(CircleShape)
                 .clickable(onClick = onDelete),
             contentAlignment = Alignment.Center,
@@ -501,7 +789,7 @@ private fun ManagedFileRow(file: ManagedFile, onDelete: () -> Unit) {
                 Icons.Rounded.DeleteOutline,
                 contentDescription = "删除文件",
                 tint = skin.wrong,
-                modifier = Modifier.size(skin.ui(17f)),
+                modifier = Modifier.size(skin.ui(20f)),
             )
         }
     }

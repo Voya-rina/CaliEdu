@@ -204,61 +204,79 @@ fun CaliEduApp(
             }
         }
 
-        Column(
+        Box(
             Modifier
                 .fillMaxSize()
                 .background(skin.bg)
                 .windowInsetsPadding(WindowInsets.systemBars)
         ) {
-            if (isRoot) {
-                val headerItem = DockItem.of(currentDockKey) ?: visibleDock.first()
-                RootHeader(
-                    item = headerItem,
-                    state = state,
-                    vm = vm,
-                    recordsHeader = recordsHeader,
-                    libraryHeader = libraryHeader,
-                )
-            }
-            Box(Modifier.weight(1f)) {
-                if (isRoot) {
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxSize(),
-                        beyondViewportPageCount = 1,
-                        pageSpacing = 0.dp,
-                    ) { page ->
-                        val item = visibleDock.getOrNull(page) ?: DockItem.RECORDS
-                        RootPage(
-                            item = item,
+            // 根页面（顶栏 + 横向分页 + Dock）和二级页放进同一个 AnimatedContent：
+            // 两者之间切换才有真实的进出动画，而不是整块内容瞬间替换。
+            val stage: Screen? = if (isRoot) null else state.screen
+            AnimatedContent(
+                targetState = stage,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = {
+                    val fromDepth = initialState?.let { depthOf(it) } ?: 0
+                    val toDepth = targetState?.let { depthOf(it) } ?: 0
+                    val forward = toDepth > fromDepth
+                    val back = fromDepth > toDepth
+                    when {
+                        forward -> (slideInHorizontally(tween(300)) { it / 5 } + fadeIn(tween(210)))
+                            .togetherWith(slideOutHorizontally(tween(300)) { -it / 10 } + fadeOut(tween(150)))
+
+                        back -> (slideInHorizontally(tween(300)) { -it / 10 } + fadeIn(tween(210)))
+                            .togetherWith(slideOutHorizontally(tween(300)) { it / 5 } + fadeOut(tween(150)))
+
+                        else -> fadeIn(tween(180)).togetherWith(fadeOut(tween(120)))
+                    }
+                },
+                label = "stage",
+            ) { screen ->
+                if (screen == null) {
+                    Column(Modifier.fillMaxSize()) {
+                        val headerItem = DockItem.of(currentDockKey)
+                            ?: visibleDock.getOrNull(pagerState.currentPage)?.let { DockItem.of(it.key) }
+                            ?: visibleDock.firstOrNull()
+                            ?: DockItem.RECORDS
+                        RootHeader(
+                            item = headerItem,
                             state = state,
                             vm = vm,
                             recordsHeader = recordsHeader,
                             libraryHeader = libraryHeader,
-                            readingListState = readingListState,
-                            quizListState = quizListState,
+                        )
+                        Box(Modifier.weight(1f)) {
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.fillMaxSize(),
+                                beyondViewportPageCount = 1,
+                                pageSpacing = 0.dp,
+                            ) { page ->
+                                val item = visibleDock.getOrNull(page) ?: DockItem.RECORDS
+                                RootPage(
+                                    item = item,
+                                    state = state,
+                                    vm = vm,
+                                    recordsHeader = recordsHeader,
+                                    libraryHeader = libraryHeader,
+                                    readingListState = readingListState,
+                                    quizListState = quizListState,
+                                )
+                            }
+                        }
+                        val last = (visibleDock.size - 1).coerceAtLeast(1).toFloat()
+                        val fraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                            .coerceIn(0f, last)
+                        DockBar(
+                            items = visibleDock,
+                            fraction = fraction,
+                            onSelect = vm::openDock,
                         )
                     }
                 } else {
                     // 二级页从右侧推进来，回退还出去；同级之间只淡入淡出。
-                    AnimatedContent(
-                        targetState = state.screen,
-                        transitionSpec = {
-                            val back = depthOf(initialState) > depthOf(targetState)
-                            val forward = depthOf(targetState) > depthOf(initialState)
-                            when {
-                                forward -> (slideInHorizontally(tween(280)) { it / 5 } + fadeIn(tween(200)))
-                                    .togetherWith(slideOutHorizontally(tween(280)) { -it / 10 } + fadeOut(tween(140)))
-
-                                back -> (slideInHorizontally(tween(280)) { -it / 10 } + fadeIn(tween(200)))
-                                    .togetherWith(slideOutHorizontally(tween(280)) { it / 5 } + fadeOut(tween(140)))
-
-                                else -> fadeIn(tween(180)).togetherWith(fadeOut(tween(120)))
-                            }
-                        },
-                        label = "screen",
-                    ) { screen ->
-                        when (screen) {
+                    when (screen) {
                             Screen.DOCK -> DockScreen(
                                 order = state.dockOrder,
                                 hidden = state.dockHidden,
@@ -413,27 +431,15 @@ fun CaliEduApp(
                             )
 
                             Screen.RECORDS, Screen.LIBRARY, Screen.SETTINGS -> Unit
-                        }
                     }
-                }
-
-                if (relay != null) {
-                    RelayScreen(
-                        pending = relay,
-                        onSubmit = vm::relaySubmit,
-                        onCancel = vm::relayCancel,
-                    )
                 }
             }
 
-            if (isRoot) {
-                val last = (visibleDock.size - 1).coerceAtLeast(1).toFloat()
-                val fraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                    .coerceIn(0f, last)
-                DockBar(
-                    items = visibleDock,
-                    fraction = fraction,
-                    onSelect = vm::openDock,
+            if (relay != null) {
+                RelayScreen(
+                    pending = relay,
+                    onSubmit = vm::relaySubmit,
+                    onCancel = vm::relayCancel,
                 )
             }
         }

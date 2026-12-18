@@ -1217,10 +1217,14 @@ private fun QuizTab(
                             if (childrenOpen) {
                                 items(group.files, key = { "qfile-$groupKey|${it.relPath}" }) { file ->
                                     val fileActive = activeSessions.firstOrNull { it.key == "${file.title}::${file.uri}" }
+                                    val fileWrong = wrongCountFor(wrongBook, listOf(file.uri))
+                                    val progress = wrongProgressFor(file, fileWrong, activeSessions)
                                     QuizFileCard(
                                         file = file,
                                         session = fileActive,
-                                        wrong = wrongCountFor(wrongBook, listOf(file.uri)),
+                                        wrong = fileWrong,
+                                        wrongDone = progress.done,
+                                        wrongTotal = progress.total,
                                         tags = tags[file.uri].orEmpty(),
                                         onClick = { onStartFile(file) },
                                         onMore = { onFileMore(file) },
@@ -1240,6 +1244,35 @@ private fun QuizTab(
 private fun wrongCountFor(book: WrongBook, uris: Collection<String>): Int {
     val wanted = uris.toSet()
     return book.entries.count { it.origin in wanted }
+}
+
+private data class WrongProgress(val done: Int, val total: Int)
+
+/** 错题练习轮次：从错题本 / 某题库错题 / 做完一轮后的「只刷错题」进来的都算。 */
+private fun QuizSession.isWrongPractice(): Boolean =
+    source.startsWith("wrongbook") ||
+        source.startsWith("wrongset") ||
+        title.endsWith(" · 错题") ||
+        key.contains("::wrong::")
+
+/**
+ * 某份题库的错题进度：已经刷的错题 / 所有错题。
+ * 有这轮的错题练习就按该轮里属于这份题库的作答数算；还没开刷就是 0 / 错题本里这几道。
+ */
+private fun wrongProgressFor(file: QuizFile, wrong: Int, sessions: List<QuizSession>): WrongProgress {
+    val session = sessions.firstOrNull { s ->
+        !s.finished && s.isWrongPractice() && s.origins.any { it == file.uri }
+    }
+    if (session != null) {
+        val indices = session.questions.indices.filter { session.origins.getOrNull(it) == file.uri }
+        if (indices.isNotEmpty()) {
+            return WrongProgress(
+                done = indices.count { session.answerAt(it) != null },
+                total = indices.size,
+            )
+        }
+    }
+    return WrongProgress(done = 0, total = wrong)
 }
 
 private fun groupTitle(folder: QuizFolder, group: QuizGroup): String =
@@ -1596,6 +1629,8 @@ private fun QuizFileCard(
     file: QuizFile,
     session: QuizSession?,
     wrong: Int,
+    wrongDone: Int,
+    wrongTotal: Int,
     tags: List<String>,
     onClick: () -> Unit,
     onMore: () -> Unit,
@@ -1704,10 +1739,10 @@ private fun QuizFileCard(
             }
         }
 
-        if (!broken && wrong > 0) {
+        if (!broken && wrong > 0 && wrongTotal > 0) {
             Spacer(Modifier.width(8.dp))
             val wrongShape = RoundedCornerShape(skin.radiusCard)
-            val wrongRatio = if (file.total > 0) wrong.toFloat() / file.total else 0f
+            val wrongRatio = wrongDone.toFloat() / wrongTotal
             Column(
                 Modifier
                     .weight(1f)
@@ -1754,7 +1789,7 @@ private fun QuizFileCard(
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
-                        "$wrong/${file.total} 题",
+                        "$wrongDone/$wrongTotal 题",
                         fontSize = skin.fs(11.5f),
                         fontWeight = FontWeight.Medium,
                         color = skin.accentDeep,
