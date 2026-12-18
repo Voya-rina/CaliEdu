@@ -374,80 +374,31 @@ private val MiuiDark = MiuiSkin.copy(
 )
 
 /**
- * 按种子色和风格生成 Material You 皮肤（应用内近似 Monet 的分层）。
- * 表面带一点种子色相，主色按风格调饱和度；深浅各一套，尺寸沿用静态 MaterialSkin。
+ * 按种子色和 scheme variant 生成 Material You 皮肤：五条 tonal palette 和角色色都由
+ * [MonetScheme] 算出来，尺寸与代码高亮沿用静态 MaterialSkin；深浅各一套。
  */
 fun monetSkin(seedRgb: Int, style: String = "TONAL_SPOT", dark: Boolean = false): Skin {
-    val r = ((seedRgb shr 16) and 0xFF) / 255f
-    val g = ((seedRgb shr 8) and 0xFF) / 255f
-    val b = (seedRgb and 0xFF) / 255f
-    val max = maxOf(r, g, b)
-    val min = minOf(r, g, b)
-    val l = (max + min) / 2f
-    val d = max - min
-    var h = 0f
-    var s = 0f
-    if (d > 0f) {
-        s = d / (1f - kotlin.math.abs(2f * l - 1f))
-        h = when (max) {
-            r -> 60f * (((g - b) / d) % 6f)
-            g -> 60f * (((b - r) / d) + 2f)
-            else -> 60f * (((r - g) / d) + 4f)
-        }
-        if (h < 0f) h += 360f
-    }
-    val satFactor = when (style) {
-        "VIBRANT" -> 1.2f
-        "EXPRESSIVE" -> 1.1f
-        "SPRITZ" -> 0.55f
-        "MONOCHROMATIC" -> 0.06f
-        "RAINBOW", "FRUIT_SALAD" -> 1.35f
-        else -> 1f
-    }
-    val sat = (s * satFactor).coerceIn(0f, 0.9f)
+    val scheme = MonetScheme(seedRgb, MonetVariant.of(style), dark)
     val base = if (dark) MaterialDark else MaterialSkin
-    val mono = style == "MONOCHROMATIC"
-    val accent = if (dark) hsl(h, if (mono) sat else sat.coerceAtLeast(0.24f), 0.72f)
-    else hsl(h, if (mono) sat else sat.coerceAtLeast(0.38f), if (mono) 0.42f else 0.46f)
-    val accentLum = 0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue
-    val onAccent = if (dark || accentLum > 0.62f) hsl(h, sat * 0.5f, 0.15f) else Color.White
     return base.copy(
-        bg = if (dark) hsl(h, (sat * 0.22f).coerceIn(0.02f, 0.18f), 0.07f)
-        else hsl(h, (sat * 0.28f).coerceIn(0.02f, 0.20f), 0.975f),
-        surface = if (dark) hsl(h, (sat * 0.16f).coerceIn(0.02f, 0.14f), 0.115f)
-        else hsl(h, (sat * 0.20f).coerceIn(0.02f, 0.16f), 0.995f),
-        text = if (dark) hsl(h, (sat * 0.15f).coerceIn(0.02f, 0.12f), 0.92f)
-        else hsl(h, (sat * 0.30f).coerceIn(0.02f, 0.25f), 0.12f),
-        sub = if (dark) hsl(h, (sat * 0.15f).coerceIn(0.02f, 0.12f), 0.75f)
-        else hsl(h, (sat * 0.20f).coerceIn(0.02f, 0.16f), 0.40f),
-        line = if (dark) hsl(h, (sat * 0.16f).coerceIn(0.02f, 0.12f), 0.26f)
-        else hsl(h, (sat * 0.20f).coerceIn(0.02f, 0.16f), 0.88f),
-        accent = accent,
-        accentDeep = if (dark) hsl(h, if (mono) sat else sat.coerceAtLeast(0.28f), 0.78f)
-        else hsl(h, if (mono) sat else sat.coerceAtLeast(0.40f), 0.34f),
-        accentSoft = if (dark) hsl(h, (sat * 0.55f).coerceIn(0.14f, 0.45f), 0.26f)
-        else hsl(h, (sat * 0.70f).coerceIn(0.12f, 0.50f), 0.90f),
-        onAccent = onAccent,
-        codeBg = if (dark) hsl(h, (sat * 0.16f).coerceIn(0.02f, 0.14f), 0.17f)
-        else hsl(h, (sat * 0.25f).coerceIn(0.02f, 0.18f), 0.935f),
-        codePlain = if (dark) hsl(h, (sat * 0.15f).coerceIn(0.02f, 0.12f), 0.92f)
-        else hsl(h, (sat * 0.30f).coerceIn(0.02f, 0.25f), 0.12f),
+        bg = Color(scheme.bg),
+        surface = Color(scheme.surface),
+        text = Color(scheme.text),
+        sub = Color(scheme.sub),
+        line = Color(scheme.line),
+        accent = Color(scheme.accent),
+        accentDeep = Color(scheme.accentDeep),
+        accentSoft = Color(scheme.accentSoft),
+        onAccent = Color(scheme.onAccent),
+        wrong = Color(scheme.error),
+        wrongSoft = Color(scheme.errorSoft),
+        amber = Color(scheme.tertiaryColor),
+        amberSoft = Color(scheme.tertiarySoft),
+        okSoft = Color(scheme.okSoft),
+        codeBg = Color(scheme.codeBg),
+        codePlain = Color(scheme.text),
+        codeCmt = Color(scheme.outline),
     )
-}
-
-private fun hsl(h: Float, s: Float, l: Float): Color {
-    val c = (1f - kotlin.math.abs(2f * l - 1f)) * s
-    val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
-    val m = l - c / 2f
-    val (r, g, b) = when {
-        h < 60f -> Triple(c, x, 0f)
-        h < 120f -> Triple(x, c, 0f)
-        h < 180f -> Triple(0f, c, x)
-        h < 240f -> Triple(0f, x, c)
-        h < 300f -> Triple(x, 0f, c)
-        else -> Triple(c, 0f, x)
-    }
-    return Color(r + m, g + m, b + m, 1f)
 }
 
 fun skinOf(style: UiStyle, dark: Boolean = false, monetSeed: Int? = null, monetStyle: String = "TONAL_SPOT"): Skin = when (style) {
