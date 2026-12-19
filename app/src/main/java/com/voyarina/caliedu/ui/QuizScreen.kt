@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -120,6 +121,7 @@ fun QuizScreen(
     var dirOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmRestart by remember { mutableStateOf(false) }
     if (session == null) {
         Box(Modifier.fillMaxSize().background(skin.bg), contentAlignment = Alignment.Center) {
             Text("没有正在做的题。", fontSize = skin.smallSize, color = skin.sub)
@@ -198,7 +200,7 @@ fun QuizScreen(
                 QuizFinished(
                     modifier = Modifier.fillMaxSize(),
                     session = session,
-                    onRestart = onRestart,
+                    onRestart = { confirmRestart = true },
                     onRetryWrong = onRetryWrong,
                     onClose = onClose,
                 )
@@ -252,6 +254,18 @@ fun QuizScreen(
                         onReveal = onReveal,
                     )
                 }
+
+                // 按屏幕右侧边缘也能翻到下一题
+                Box(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(32.dp)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { turnTo(1, true, bodyWidth.toFloat(), onNext) }
+                )
 
                 Box(
                     Modifier
@@ -326,6 +340,19 @@ fun QuizScreen(
                 onClearQuestion()
             },
             onDismiss = { confirmClear = false },
+        )
+    }
+
+    if (confirmRestart) {
+        ConfirmDialog(
+            title = "重新开始这一轮",
+            message = "本轮的所有作答和进度会清空，从第 1 题重新开始；错题本不受影响。",
+            confirmText = "重新开始",
+            onConfirm = {
+                confirmRestart = false
+                onRestart()
+            },
+            onDismiss = { confirmRestart = false },
         )
     }
 }
@@ -507,8 +534,8 @@ private fun QuizSettingsSheet(
 
             Spacer(Modifier.height(18.dp))
             SectionLabel("导出")
-            SheetRow("学习记录 Markdown 文件", onExportRecord)
-            SheetRow("复制学习记录", onCopyRecord)
+            SheetRow("导出学习记录 Markdown", onExportRecord)
+            SheetRow("复制当前进度", onCopyRecord)
             Spacer(Modifier.height(26.dp))
         }
     }

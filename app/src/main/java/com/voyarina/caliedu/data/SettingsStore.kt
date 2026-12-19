@@ -146,7 +146,8 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 object AutoNext {
     /** 档位里的自定义标记。真正存下来的是秒数换算的毫秒，不会存这个哨兵。 */
     const val CUSTOM = -1L
-    const val MIN_CUSTOM_MS = 1000L
+    /** 支持到 0.1 秒：输入框允许两位小数，不能输 0.5 秒却被悄悄打回默认 2 秒。 */
+    const val MIN_CUSTOM_MS = 100L
     const val MAX_CUSTOM_MS = 60000L
 
     val OPTIONS: List<Pair<Long, String>> = listOf(
@@ -166,10 +167,21 @@ object AutoNext {
 
     fun isPreset(ms: Long): Boolean = ms == 0L || ms == 1000L || ms == 2000L
 
-    fun label(ms: Long): String =
-        OPTIONS.firstOrNull { it.first == ms }?.second ?: "${ms / 1000} 秒"
+    /** 毫秒转秒的显示文本：整数不带小数点，小数最多两位并去掉尾随 0。 */
+    fun secondsText(ms: Long): String {
+        val s = ms / 1000.0
+        if (s == s.toLong().toDouble()) return s.toLong().toString()
+        val whole = ms / 1000
+        val frac = ((ms % 1000) + 1000) % 1000
+        val fracText = frac.toString().padStart(3, '0').trimEnd('0')
+        return "$whole.$fracText"
+    }
 
-    fun indexOf(ms: Long): Int = OPTIONS.indexOfFirst { it.first == ms }.let {
+    fun label(ms: Long): String =
+        OPTIONS.firstOrNull { it.first != CUSTOM && it.first == ms }?.second
+            ?: "${secondsText(ms)} 秒"
+
+    fun indexOf(ms: Long): Int = OPTIONS.indexOfFirst { it.first != CUSTOM && it.first == ms }.let {
         if (it >= 0) it else OPTIONS.lastIndex
     }
 }
@@ -368,8 +380,8 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun saveQuizSessions(sessions: List<QuizSession>) {
-        val keep = sessions.filterNot { it.finished }
-        context.dataStore.edit { p -> p[keyQuizSessions] = Json.encodeToString(keep) }
+        // 做完的轮次也要留（重进同一份题库先看结算）；保留数量由调用方控制。
+        context.dataStore.edit { p -> p[keyQuizSessions] = Json.encodeToString(sessions) }
     }
 
     private val keyUsageDay = stringPreferencesKey("usage_day")

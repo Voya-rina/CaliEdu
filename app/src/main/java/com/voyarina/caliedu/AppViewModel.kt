@@ -183,6 +183,8 @@ private data class QuizItem(
 
 /** 接力模式一批写几步。再多，单次输出就容易在 4k token 处被截断。 */
 private const val RELAY_BATCH_STEPS = 6
+/** 做完的刷题轮次最多留几轮落盘；够回看结算就行，别把整份题库越囤越大。 */
+private const val MAX_SAVED_FINISHED = 6
 
 @Immutable
 data class Feedback(val verdict: Verdict, val text: String)
@@ -1465,7 +1467,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val source = usable.joinToString("|") { it.uri }
         val key = "$title::$source"
-        val existing = state.quizSessions.firstOrNull { it.key == key && !it.finished }
+        // 做完的轮次也认：再点同一份题库先回到上次的结算，想清空重来只能点「再来一遍」确认。
+        val existing = state.quizSessions.firstOrNull { it.key == key }
         if (existing != null) {
             state = state.copy(screen = Screen.QUIZ, libraryTab = 1, activeQuizKey = key)
             return
@@ -1500,7 +1503,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 answers = List(questions.size) { null },
                 updatedAt = System.currentTimeMillis(),
             )
-            val sessions = state.quizSessions.filterNot { it.key == key || it.finished } + session
+            val sessions = state.quizSessions.filterNot { it.key == key } + session
             state = state.copy(
                 quizBusy = false,
                 screen = Screen.QUIZ,
@@ -1522,9 +1525,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         saveSessions()
     }
 
-    /** 刷题进度落盘：只存没做完的轮次，重启后接着刷。 */
+    /** 刷题进度落盘：没做完的接回来继续，做完的留最近几轮供回头看结算。 */
     private fun saveSessions() {
-        val keep = state.quizSessions.filterNot { it.finished }
+        val finished = state.quizSessions
+            .filter { it.finished }
+            .sortedByDescending { it.updatedAt }
+            .distinctBy { it.key }
+            .take(MAX_SAVED_FINISHED)
+        val keep = state.quizSessions.filterNot { it.finished } + finished
         viewModelScope.launch { runCatching { store.saveQuizSessions(keep) } }
     }
 
@@ -1730,7 +1738,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             updatedAt = now,
         )
         state = state.copy(
-            quizSessions = state.quizSessions.filterNot { it.key == s.key || it.finished } + next,
+            quizSessions = state.quizSessions.filterNot { it.key == next.key } + next,
             activeQuizKey = next.key,
         )
         saveSessions()
@@ -1763,7 +1771,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun startWrongSubset(entries: List<WrongEntry>, title: String, source: String) {
         val questions = entries.map { it.question }
         val key = "$source::$title::${entries.joinToString(",") { it.key }.hashCode()}"
-        val existing = state.quizSessions.firstOrNull { it.key == key && !it.finished }
+        val existing = state.quizSessions.firstOrNull { it.key == key }
         if (existing != null) {
             state = state.copy(screen = Screen.QUIZ, libraryTab = 1, activeQuizKey = key)
             return
@@ -1778,8 +1786,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             answers = List(questions.size) { null },
             updatedAt = now,
         )
-        // 错题练习同一时间只留一轮：错题本变了，旧的那轮按新题重开。
-        val sessions = state.quizSessions.filterNot { it.source.startsWith("wrongbook") || it.source.startsWith("wrongset") || it.finished } + session
+        // 同一时间只留一轮错题练习；做完的错题轮次留着看结算，不再被新一轮顺手抹掉。
+        val sessions = state.quizSessions.filterNot {
+            it.key == key || ((it.source.startsWith("wrongbook") || it.source.startsWith("wrongset")) && !it.finished)
+        } + session
         state = state.copy(
             screen = Screen.QUIZ,
             libraryTab = 1,
@@ -1806,21 +1816,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         toast("错题本已清空")
     }
 
-    /** 从刷题页返回：做完的直接收掉，没做完的挂起，回到题库时以进度卡片置顶。 */
+    /**
+     * 从刷题页返回：未做完的挂起；做完的结算也留着，再点同一份题库先看结算。
+     * 清空进度只能走结算页的「再来一遍」并二次确认。
+     */
     fun quizBack() {
-        val s = activeSession()
-        val keep = if (s == null || s.finished) state.quizSessions.filterNot { it.key == state.activeQuizKey } else state.quizSessions
-        state = state.copy(screen = Screen.LIBRARY, libraryTab = 1, activeQuizKey = "", quizSessions = keep)
+        state = state.copy(screen = Screen.LIBRARY, libraryTab = 1, activeQuizKey = "")
         saveSessions()
     }
 
     fun quizClose() {
-        state = state.copy(
-            screen = Screen.LIBRARY,
-            libraryTab = 1,
-            activeQuizKey = "",
-            quizSessions = state.quizSessions.filterNot { it.key == state.activeQuizKey },
-        )
+        state = state.copy(screen = Screen.LIBRARY, libraryTab = 1, activeQuizKey = "")
         saveSessions()
     }
 
@@ -3248,6 +3254,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = activeSession() ?: return null
         val text = quizRecordMarkdown() ?: return null
         return writeFile(safeName(s.title) + "_学习记录.md", text)
+    }
+
+    /** 只复制进度：题号、对错、作答；不把题干/选项/解析整份粘进去。 */
+    fun quizProgressMarkdown(): String? {
+        val s = activeSession() ?: return null
+        val wrong = s.answered - s.correctCount
+        return buildString {
+            appendLine("# ${s.title.ifBlank { "刷题进度" }}")
+            appendLine()
+            if (s.finished) {
+                appendLine("- 状态：本轮已完成（答对 ${s.correctCount} / ${s.total}）")
+            } else {
+                appendLine("- 状态：进行到第 ${s.index + 1} / ${s.total} 题")
+            }
+            appendLine("- 已答 ${s.answered} / ${s.total} 题，答对 ${s.correctCount} 题，答错 $wrong 题")
+            appendLine("- 记录时间：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())}")
+            s.questions.forEachIndexed { i, q ->
+                val rec = s.answerAt(i)
+                val label = q.id.ifBlank { "第 ${i + 1} 题" }
+                when {
+                    rec == null -> appendLine("- $label：未答")
+                    rec.correct -> appendLine("- $label：答对（我的答案 ${rec.response.ifBlank { "—" }}）")
+                    else -> appendLine("- $label：答错（我的答案 ${rec.response.ifBlank { "—" }}，正确答案 ${answerLabel(q)}）")
+                }
+            }
+        }
+    }
+
+    private fun answerLabel(q: QuizQuestion): String {
+        if (q.type == com.voyarina.caliedu.core.QuizType.FILL) {
+            val blanks = q.answerBlanks
+            if (!blanks.isNullOrEmpty()) {
+                return if (blanks.size > 1) blanks.mapIndexed { i, v -> "${i + 1}.$v" }.joinToString(" ")
+                else blanks.first()
+            }
+        }
+        return q.answer
     }
 
     private fun writeFile(name: String, text: String): File? {

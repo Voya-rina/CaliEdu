@@ -341,9 +341,9 @@ fun CaliEduApp(
                                     }
                                 },
                                 onCopyRecord = {
-                                    vm.quizRecordMarkdown()?.let {
+                                    vm.quizProgressMarkdown()?.let {
                                         copyToClipboard(context, it)
-                                        vm.toast("学习记录已复制")
+                                        vm.toast("学习进度已复制")
                                     }
                                 },
                                 onSelect = vm::quizSelect,

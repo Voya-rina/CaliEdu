@@ -1556,13 +1556,13 @@ private fun QuizGroupHeader(
                 if (wrong > 0) {
                     AutoSizePill(
                         label = "错题 $wrong",
-                        filled = false,
+                        filled = true,
                         onClick = onWrong,
                     )
                     Spacer(Modifier.width(6.dp))
                     AutoSizePill(
                         label = "刷整组",
-                        filled = true,
+                        filled = false,
                         onClick = onStart,
                     )
                 } else {

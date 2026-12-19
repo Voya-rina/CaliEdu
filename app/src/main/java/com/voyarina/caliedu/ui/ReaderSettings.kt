@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.voyarina.caliedu.data.AutoNext
+import kotlin.math.roundToLong
 
 /** 设置 → 阅读器与答题器：把 md 阅读器和答题器各自的开关集中在一处。 */
 @Composable
@@ -124,6 +125,7 @@ internal fun AutoNextPicker(value: Long, onPick: (Long) -> Unit) {
     val skin = LocalSkin.current
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
+    var hint by remember { mutableStateOf<String?>(null) }
 
     SegmentedRow(
         options = AutoNext.OPTIONS.map { it.second },
@@ -132,7 +134,8 @@ internal fun AutoNextPicker(value: Long, onPick: (Long) -> Unit) {
         onSelect = { index ->
             val ms = AutoNext.OPTIONS[index].first
             if (ms == AutoNext.CUSTOM) {
-                draft = if (AutoNext.isPreset(value)) "" else formatSeconds(value)
+                draft = if (AutoNext.isPreset(value)) "" else AutoNext.secondsText(value)
+                hint = null
                 editing = true
             } else {
                 onPick(ms)
@@ -150,7 +153,7 @@ internal fun AutoNextPicker(value: Long, onPick: (Long) -> Unit) {
             },
             text = {
                 Column {
-                    Text("输入秒数，最多两位小数", fontSize = skin.fs(12f), color = skin.sub)
+                    Text("输入秒数（0.1–60），最多两位小数", fontSize = skin.fs(12f), color = skin.sub)
                     Spacer(Modifier.height(10.dp))
                     Box(
                         Modifier
@@ -162,7 +165,10 @@ internal fun AutoNextPicker(value: Long, onPick: (Long) -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             BasicTextField(
                                 value = draft,
-                                onValueChange = { input -> draft = sanitizeDecimal(input) },
+                                onValueChange = { input ->
+                                    draft = sanitizeDecimal(input)
+                                    hint = null
+                                },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 textStyle = TextStyle(fontSize = skin.bodySize, color = skin.text),
@@ -171,14 +177,23 @@ internal fun AutoNextPicker(value: Long, onPick: (Long) -> Unit) {
                             Text("秒", fontSize = skin.smallSize, color = skin.sub)
                         }
                     }
+                    hint?.let {
+                        Spacer(Modifier.height(6.dp))
+                        Text(it, fontSize = skin.fs(11.5f), color = skin.wrong)
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     val seconds = draft.toDoubleOrNull()
-                    if (seconds != null && seconds > 0) {
-                        onPick((seconds * 1000.0).toLong())
-                        editing = false
+                    val ms = seconds?.let { (it * 1000.0).roundToLong() }
+                    when {
+                        ms == null || ms <= 0L -> hint = "请输入 0.1–60 之间的秒数"
+                        ms !in AutoNext.MIN_CUSTOM_MS..AutoNext.MAX_CUSTOM_MS -> hint = "时间要在 0.1–60 秒之间"
+                        else -> {
+                            onPick(ms)
+                            editing = false
+                        }
                     }
                 }) { Text("确定", color = skin.accentDeep) }
             },
@@ -236,11 +251,4 @@ private fun sanitizeDecimal(input: String): String {
         }
     }
     return out.toString()
-}
-
-/** 毫秒转回秒：整数不带小数点，小数去掉尾随 0。 */
-private fun formatSeconds(ms: Long): String {
-    val s = ms / 1000.0
-    return if (s == s.toLong().toDouble()) s.toLong().toString()
-    else s.toString().trimEnd('0').trimEnd('.')
 }
