@@ -94,6 +94,8 @@ data class ManagedFile(
     val size: Long,
     val modified: Long,
     val target: ManagedFileTarget,
+    /** 被「移出列表」藏起来了，文件还在磁盘上；可以点导入放回资料/题库列表。 */
+    val hidden: Boolean = false,
 )
 
 data class ManagedFolder(
@@ -167,6 +169,12 @@ internal fun buildManagedFileTree(context: Context, library: PdfLibrary, quizLib
         val parts = info.relPath.split('/')
         if (parts.size < 2) return@forEach
         val name = parts.last()
+        val uri = runCatching { Uri.fromFile(File(info.path)).toString() }.getOrDefault("")
+        val hidden = when (parts.first()) {
+            Vault.READING_DIR -> uri.isNotBlank() && uri in library.hidden
+            Vault.QUIZ_DIR -> uri.isNotBlank() && uri in quizLibrary.hidden
+            else -> false
+        }
         val file = ManagedFile(
             name = name,
             size = info.size,
@@ -176,6 +184,7 @@ internal fun buildManagedFileTree(context: Context, library: PdfLibrary, quizLib
                 path = info.path,
                 location = runCatching { Vault.prettyPath(File(info.path)) }.getOrDefault(info.path),
             ),
+            hidden = hidden,
         )
         when (parts.first()) {
             Vault.READING_DIR -> readingBuilder.add(parts.drop(1).dropLast(1), file)
@@ -199,6 +208,7 @@ internal fun buildManagedFileTree(context: Context, library: PdfLibrary, quizLib
                 size = item.size,
                 modified = item.modified,
                 target = targetFor(name, item.uri, location),
+                hidden = item.uri in library.hidden,
             )
             builder.add(segs.dropLast(1), file)
         }
@@ -219,6 +229,7 @@ internal fun buildManagedFileTree(context: Context, library: PdfLibrary, quizLib
                 size = qf.size,
                 modified = qf.modified,
                 target = targetFor(name, qf.uri, location),
+                hidden = qf.uri in quizLibrary.hidden,
             )
             builder.add(segs.dropLast(1), file)
         }
@@ -235,7 +246,7 @@ internal fun buildManagedFileTree(context: Context, library: PdfLibrary, quizLib
             } else {
                 ManagedFileTarget.Imported(item.name, item.uri, "单独选择的文件（${item.name}）")
             }
-            builder.add(emptyList(), ManagedFile(item.name, item.size, item.modified, target))
+            builder.add(emptyList(), ManagedFile(item.name, item.size, item.modified, target, hidden = item.uri in library.hidden))
         }
         roots += builder.build()
     }
@@ -286,6 +297,7 @@ internal fun VaultFileManagerSheet(
     onCopy: () -> Unit,
     onRescan: () -> Unit,
     onDelete: (ManagedFileTarget) -> Unit,
+    onImport: (ManagedFileTarget) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val skin = LocalSkin.current
@@ -471,6 +483,7 @@ internal fun VaultFileManagerSheet(
                                     collapsed = if (keyValue in collapsed) collapsed - keyValue else collapsed + keyValue
                                 },
                                 onDelete = onDelete,
+                                onImport = onImport,
                             )
                         }
                         item(key = "footer") { FileManagerFooter(rootPath) }
@@ -517,7 +530,7 @@ internal fun VaultFileManagerSheet(
                                 }
                             }
                             items(subFiles, key = { "f-${it.target.location}|${it.name}" }) { file ->
-                                ManagedFileRow(file, depth = 0) { onDelete(file.target) }
+                                ManagedFileRow(file, depth = 0, onDelete = { onDelete(file.target) }, onImport = { onImport(file.target) })
                             }
                             item(key = "footer") { FileManagerFooter(rootPath) }
                         }
@@ -536,6 +549,7 @@ private fun TreeFolderBlock(
     collapsed: Set<String>,
     onToggle: (String) -> Unit,
     onDelete: (ManagedFileTarget) -> Unit,
+    onImport: (ManagedFileTarget) -> Unit,
 ) {
     val expanded = nodeKey !in collapsed
     val hasChildren = folder.folders.isNotEmpty() || folder.files.isNotEmpty()
@@ -565,12 +579,13 @@ private fun TreeFolderBlock(
                             collapsed = collapsed,
                             onToggle = onToggle,
                             onDelete = onDelete,
+                            onImport = onImport,
                         )
                     }
                 }
                 folder.files.forEachIndexed { index, file ->
                     key("$nodeKey|f$index:${file.name}") {
-                        ManagedFileRow(file, depth = depth + 1) { onDelete(file.target) }
+                        ManagedFileRow(file, depth = depth + 1, onDelete = { onDelete(file.target) }, onImport = { onImport(file.target) })
                     }
                 }
             }
@@ -733,7 +748,12 @@ private fun ManagedFolderRow(
 }
 
 @Composable
-private fun ManagedFileRow(file: ManagedFile, depth: Int, onDelete: () -> Unit) {
+private fun ManagedFileRow(
+    file: ManagedFile,
+    depth: Int,
+    onDelete: () -> Unit,
+    onImport: () -> Unit,
+) {
     val skin = LocalSkin.current
     val shape = RoundedCornerShape(skin.radiusCard)
     val name = file.name
@@ -742,7 +762,7 @@ private fun ManagedFileRow(file: ManagedFile, depth: Int, onDelete: () -> Unit) 
             .fillMaxWidth()
             .padding(start = (depth * 18).dp)
             .clip(shape)
-            .background(skin.surface, shape)
+            .background(if (file.hidden) skin.accentSoft.copy(alpha = 0.55f) else skin.surface, shape)
             .padding(start = 11.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -771,12 +791,32 @@ private fun ManagedFileRow(file: ManagedFile, depth: Int, onDelete: () -> Unit) 
                     append(" · ")
                     append(formatTime(file.modified))
                     if (file.target is ManagedFileTarget.Imported) append(" · 导入文件夹")
+                    if (file.hidden) append(" · 已移出列表")
                 },
                 fontSize = skin.fs(11f),
-                color = skin.sub,
+                color = if (file.hidden) skin.accentDeep else skin.sub,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (file.hidden) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(100.dp))
+                    .background(skin.accent)
+                    .clickable(onClick = onImport)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "导入",
+                    fontSize = skin.fs(11.5f),
+                    fontWeight = FontWeight.Medium,
+                    color = skin.onAccent,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
         }
         Box(
             Modifier

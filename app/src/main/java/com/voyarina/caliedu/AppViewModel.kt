@@ -1439,18 +1439,85 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         toast("已移出题库文件夹，磁盘上的文件没动")
     }
 
-    /** 把一个 CSV 移出题库列表（只记进 hidden，磁盘文件不动，重扫也不会再冒出来）。 */
-    fun removeQuizFile(uri: String) {
+    /** 删除一份题库相关的答题记录：进度、结算与错题本里的记录一起清；CSV 文件、标签和列表位置不动。 */
+    fun clearQuizFileRecords(uri: String) {
         if (uri.isBlank()) return
-        val lib = state.quizLibrary
-        if (uri in lib.hidden) return
-        val next = lib.copy(
-            folders = lib.folders.map { f -> f.copy(files = f.files.filterNot { it.uri == uri }) },
-            hidden = (lib.hidden + uri).distinct(),
+        val now = System.currentTimeMillis()
+        val dropped = mutableSetOf<String>()
+        val nextSessions = mutableListOf<QuizSession>()
+        state.quizSessions.forEach { s ->
+            val hits = s.origins.indices.filter { s.origins[it] == uri }
+            val legacyHit = s.origins.isEmpty() && s.source.split("|").contains(uri)
+            when {
+                legacyHit || (hits.isNotEmpty() && hits.size >= s.total) -> dropped += s.key
+                hits.isEmpty() -> nextSessions += s
+                else -> {
+                    val list = s.answers.toMutableList()
+                    hits.forEach { i -> if (i in list.indices) list[i] = null }
+                    nextSessions += s.copy(
+                        answers = list,
+                        revealed = s.revealed - hits.toSet(),
+                        index = if (s.index in hits) hits.first() else s.index,
+                        selected = "",
+                        autoNext = false,
+                        finished = false,
+                        updatedAt = now,
+                    )
+                }
+            }
+        }
+        val book = state.wrongBook
+        val nextBook = if (book.entries.any { it.origin == uri }) {
+            book.copy(entries = book.entries.filterNot { it.origin == uri })
+        } else book
+        val changedSession = dropped.isNotEmpty() || nextSessions != state.quizSessions
+        val changed = changedSession || nextBook != book
+        if (!changed) {
+            toast("这份题库没有答题记录")
+            return
+        }
+        state = state.copy(
+            quizSessions = nextSessions,
+            activeQuizKey = if (state.activeQuizKey in dropped) "" else state.activeQuizKey,
+            wrongBook = nextBook,
         )
-        state = state.copy(quizLibrary = next)
-        persistQuizLibrary(next)
-        toast("已移出题库列表，磁盘上的文件没动")
+        saveSessions()
+        if (nextBook != book) viewModelScope.launch { runCatching { store.saveWrongBook(nextBook) } }
+        toast("已删除答题记录")
+    }
+
+    /** 把之前从列表里移走（记在 hidden 里）的文件重新导入列表，文件本身一直在磁盘上。 */
+    fun restoreHiddenFile(uri: String) {
+        if (uri.isBlank()) return
+        val lib = state.library
+        val quizLib = state.quizLibrary
+        val inRead = uri in lib.hidden
+        val inQuiz = uri in quizLib.hidden
+        if (!inRead && !inQuiz) {
+            toast("这个文件已经在列表里")
+            return
+        }
+        val nextLib = if (inRead) lib.copy(hidden = lib.hidden - uri) else lib
+        val nextQuiz = if (inQuiz) quizLib.copy(hidden = quizLib.hidden - uri) else quizLib
+        state = state.copy(
+            library = nextLib,
+            quizLibrary = nextQuiz,
+            libraryBusy = state.libraryBusy || inRead,
+            quizBusy = state.quizBusy || inQuiz,
+        )
+        viewModelScope.launch {
+            val scannedLib = if (inRead) scanLibraryAll(nextLib) else nextLib
+            val scannedQuiz = if (inQuiz) scanQuizAll(nextQuiz) else nextQuiz
+            if (inRead) runCatching { store.saveLibrary(scannedLib) }
+            if (inQuiz) runCatching { store.saveQuizLibrary(quizLibraryForStore(scannedQuiz)) }
+            state = state.copy(
+                library = scannedLib,
+                quizLibrary = scannedQuiz,
+                libraryBusy = false,
+                quizBusy = false,
+            )
+            toast("已导入列表")
+        }
     }
 
     /** 开始刷一个 CSV：读原文 → 解析 → 开一轮。同一份还有没做完的就直接接着做。 */

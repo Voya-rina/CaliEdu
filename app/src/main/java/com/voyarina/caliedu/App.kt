@@ -482,6 +482,7 @@ private fun RootHeader(
             onQuizRescan = vm::rescanQuiz,
             onDeleteVaultFile = vm::deleteVaultFile,
             onDeleteImportedFile = vm::deleteImportedFile,
+            onRestoreHiddenFile = vm::restoreHiddenFile,
             onToast = vm::toast,
         )
 
@@ -557,7 +558,7 @@ private fun RootPage(
             onQuizTagFilter = vm::setQuizTagFilter,
             onEntryTags = vm::setEntryTags,
             onQuizFileTags = vm::setQuizFileTags,
-            onQuizRemoveFile = vm::removeQuizFile,
+            onQuizClearRecords = vm::clearQuizFileRecords,
             onRenameFile = vm::renameStoredFile,
             onReorderReadingFolder = vm::moveReadingFolder,
             onReorderQuizFolder = vm::moveQuizFolder,

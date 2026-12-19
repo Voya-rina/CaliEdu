@@ -116,6 +116,7 @@ import com.voyarina.caliedu.data.QuizLibrary
 import com.voyarina.caliedu.data.Vault
 import com.voyarina.caliedu.data.WrongBook
 import com.voyarina.caliedu.data.WrongEntry
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -183,6 +184,7 @@ fun LibraryHeader(
     onQuizRescan: () -> Unit,
     onDeleteVaultFile: (String) -> Unit,
     onDeleteImportedFile: (String, (String) -> Unit) -> Unit,
+    onRestoreHiddenFile: (String) -> Unit,
     onToast: (String) -> Unit,
 ) {
     val skin = LocalSkin.current
@@ -262,6 +264,14 @@ fun LibraryHeader(
                 onQuizRescan()
             },
             onDelete = { target -> state.pendingDelete = target },
+            onImport = { target ->
+                val uri = when (target) {
+                    is ManagedFileTarget.Imported -> target.uri
+                    is ManagedFileTarget.Vault -> runCatching { Uri.fromFile(File(target.path)).toString() }.getOrDefault("")
+                }
+                if (uri.isNotBlank()) onRestoreHiddenFile(uri)
+                state.vaultTick++
+            },
             onDismiss = { state.guideOpen = false },
         )
     }
@@ -355,7 +365,7 @@ fun LibraryScreen(
     onQuizTagFilter: (String) -> Unit,
     onEntryTags: (String, List<String>) -> Unit,
     onQuizFileTags: (String, List<String>) -> Unit,
-    onQuizRemoveFile: (String) -> Unit,
+    onQuizClearRecords: (String) -> Unit,
     onRenameFile: (String, String) -> Unit,
     onReorderReadingFolder: (String, Int) -> Unit,
     onReorderQuizFolder: (String, Int) -> Unit,
@@ -389,6 +399,7 @@ fun LibraryScreen(
     var tagEditTarget by remember { mutableStateOf<TagEditTarget?>(null) }
     var renameTarget by remember { mutableStateOf<RenameTarget?>(null) }
     var quizManageFor by remember { mutableStateOf<QuizFile?>(null) }
+    var clearQuizRecordsAsk by remember { mutableStateOf<QuizFile?>(null) }
     val (sections, pinned, loose) = remember(library, docs) {
         val built = buildSections(library, docs)
         Triple(built.sections, built.pinned, built.loose)
@@ -520,9 +531,9 @@ fun LibraryScreen(
                 renameTarget = RenameTarget(file.uri, file.name)
                 quizManageFor = null
             },
-            onRemove = {
+            onClearRecords = {
                 quizManageFor = null
-                onQuizRemoveFile(file.uri)
+                clearQuizRecordsAsk = file
             },
             onDismiss = { quizManageFor = null },
         )
@@ -598,6 +609,19 @@ fun LibraryScreen(
             onDismiss = { folderRemoveAsk = null },
         )
     }
+    clearQuizRecordsAsk?.let { file ->
+        ConfirmDialog(
+            title = "删除答题记录",
+            message = "《${file.title}》的刷题进度、结算记录以及错题本里这份题库的错题会一起清掉；CSV 文件、标签和列表位置不动。",
+            confirmText = "删除",
+            onConfirm = {
+                clearQuizRecordsAsk = null
+                onQuizClearRecords(file.uri)
+            },
+            onDismiss = { clearQuizRecordsAsk = null },
+        )
+    }
+
     quizFolderRemoveAsk?.let { folder ->
         ConfirmDialog(
             title = "移出这个题库文件夹",
@@ -2032,7 +2056,7 @@ private fun QuizFileManageSheet(
     tags: List<String>,
     onEditTags: () -> Unit,
     onRename: () -> Unit,
-    onRemove: () -> Unit,
+    onClearRecords: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val skin = LocalSkin.current
@@ -2063,7 +2087,7 @@ private fun QuizFileManageSheet(
             SheetAction("编辑标签", Icons.Rounded.Label, onEditTags)
             if (file.uri.isNotBlank()) {
                 SheetAction("重命名", Icons.Rounded.Edit, onRename)
-                SheetAction("移出题库列表", Icons.Rounded.DeleteOutline, onRemove)
+                SheetAction("删除答题记录", Icons.Rounded.DeleteOutline, onClearRecords, danger = true)
             }
             Spacer(Modifier.height(26.dp))
         }
