@@ -127,6 +127,27 @@ class CodeHiTest {
     }
 
     @Test
+    fun javaHighlightsKeywordsAnnotationsAndCalls() {
+        val code = "@Override\npublic static void main(String[] args) {\n    // 入口\n    System.out.println(\"hi\");\n    int n = 0x1F;\n}\n"
+        assertEquals(code, CodeHi.highlight(code, "java", skin).text)
+        assertEquals(skin.codeKw, colourOf(code, "java", "@Override"))
+        assertEquals(skin.codeKw, colourOf(code, "java", "public"))
+        assertEquals(skin.codeCmt, colourOf(code, "java", "// 入口"))
+        assertEquals(skin.codeStr, colourOf(code, "java", "\"hi\""))
+        assertEquals(skin.codeFn, colourOf(code, "java", "println"))
+        assertEquals(skin.codeNum, colourOf(code, "java", "0x1F"))
+    }
+
+    @Test
+    fun javaTextBlockIsOneString() {
+        val code = "String sql = \"\"\"\nselect 1\n\"\"\";\nboolean ok = true;\n"
+        val out = CodeHi.highlight(code, "java", skin)
+        assertEquals(code, out.text)
+        assertEquals(skin.codeStr, colorAt(out, out.text.indexOf("select")))
+        assertEquals(skin.codeKw, colorAt(out, out.text.indexOf("boolean")))
+    }
+
+    @Test
     fun unknownLanguageStaysPlain() {
         val code = "SELECT * FROM t WHERE id = 1;"
         val out = CodeHi.highlight(code, "sql", skin)

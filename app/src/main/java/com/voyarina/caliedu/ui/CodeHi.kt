@@ -11,7 +11,7 @@ import androidx.compose.ui.text.font.FontWeight
  * 六色高亮，配色照搬 md2pdf：关键字紫、字符串绿、数字棕、注释灰斜体、函数名蓝。
  *
  * 认得的语言才上色，其它一律纯文本——猜错高亮比不高亮更难看。
- * 现在覆盖：Python、C 系（C / C++）、前端三件套（JS / TS、HTML / XML、CSS），
+ * 现在覆盖：Python、C 系（C / C++）、Java、前端三件套（JS / TS、HTML / XML、CSS），
  * 外加 JSON。每一套都是一条带命名组的大正则，组名对到 [Tone]。
  */
 object CodeHi {
@@ -58,6 +58,29 @@ object CodeHi {
             "|(?<fn>\\b[A-Za-z_]\\w*(?=\\s*\\())" +
             "|(?<num>\\b(?:0[xX][0-9a-fA-F]+|\\d+\\.?\\d*(?:[eE][+-]?\\d+)?)[fFuUlL]*\\b)",
         RegexOption.MULTILINE,
+    )
+
+    /**
+     * Java：和 C 系共用大半关键字，但多出注解、字符字面量、文本块和一批自己的词。
+     * 文本块 `"""…"""` 排在普通字符串前面，否则会被当成一个空的 `""` 加一串散字。
+     */
+    private val javaWords = listOf(
+        "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class",
+        "const", "continue", "default", "do", "double", "else", "enum", "extends", "final",
+        "finally", "float", "for", "goto", "if", "implements", "import", "instanceof", "int",
+        "interface", "long", "native", "new", "package", "private", "protected", "public",
+        "return", "short", "static", "strictfp", "super", "switch", "synchronized", "this",
+        "throw", "throws", "transient", "try", "var", "void", "volatile", "while",
+        "record", "sealed", "non-sealed", "permits", "yield", "true", "false", "null",
+    )
+
+    private val java = Regex(
+        "(?<cmt>//[^\\n]*|/\\*[\\s\\S]*?\\*/)" +
+            "|(?<ann>(?<![\\w$])@[A-Za-z_][\\w.]*)" +
+            "|(?<str>\"\"\"[\\s\\S]*?\"\"\"|\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*')" +
+            "|(?<kw>\\b(?:${javaWords.joinToString("|")})\\b)" +
+            "|(?<fn>\\b[A-Za-z_$][\\w$]*(?=\\s*\\())" +
+            "|(?<num>\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?)[fFdDlL]?\\b)"
     )
 
     /**
@@ -136,6 +159,14 @@ object CodeHi {
         ),
     )
 
+    private val javaLexer = Lexer(
+        java,
+        mapOf(
+            "cmt" to Tone.CMT, "ann" to Tone.KW, "str" to Tone.STR,
+            "kw" to Tone.KW, "fn" to Tone.FN, "num" to Tone.NUM,
+        ),
+    )
+
     private val jsLexer = Lexer(
         js,
         mapOf(
@@ -169,6 +200,7 @@ object CodeHi {
     private fun lexerOf(lang: String): Lexer? = when (lang.trim().lowercase()) {
         "python", "py", "python3" -> pyLexer
         "c", "h", "cpp", "c++", "cc", "cxx", "hpp", "hxx" -> cLexer
+        "java" -> javaLexer
         "js", "javascript", "jsx", "mjs", "cjs", "node" -> jsLexer
         "ts", "typescript", "tsx" -> jsLexer
         "html", "htm", "xhtml", "xml", "svg", "vue", "astro" -> htmlLexer
