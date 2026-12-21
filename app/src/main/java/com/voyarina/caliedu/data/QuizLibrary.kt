@@ -8,6 +8,9 @@ import com.voyarina.caliedu.core.QuizCsvResult
 import com.voyarina.caliedu.core.QuizType
 import kotlinx.serialization.Serializable
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 
 /** 题库里的一个 CSV 文件。扫一轮时就把题数、题型分布算好，列表不用等打开才摸底。 */
 @Serializable
@@ -84,13 +87,31 @@ data class QuizLibrary(
 }
 
 object TextDecode {
-    /** UTF-8 优先；解出一堆替换符就按 GB18030 再试一次（Windows 上导出的 CSV 常见）。 */
+    private val GB18030: Charset = Charset.forName("GB18030")
+
+    /**
+     * 严格按 UTF-8 解码，只有字节序列本身不合法时才退回 GB18030
+     * （Windows 上导出的 CSV 常见）。
+     *
+     * 不能看解出来有没有 \uFFFD：讲义正文里本来就可能写着「�」这种示例字符，
+     * 看到它就整篇改用 GB18030，会把一份好好的 UTF-8 全解成乱码。
+     */
     fun decode(bytes: ByteArray): String {
-        val utf8 = String(bytes, Charsets.UTF_8)
-        if (utf8.indexOf('\uFFFD') < 0) return utf8.removePrefix("\uFEFF")
-        return runCatching { String(bytes, java.nio.charset.Charset.forName("GB18030")) }
-            .getOrDefault(utf8).removePrefix("\uFEFF")
+        val utf8 = decodeStrict(bytes, Charsets.UTF_8)
+        if (utf8 != null) return utf8.removePrefix("\uFEFF")
+        val gb = decodeStrict(bytes, GB18030)
+        if (gb != null) return gb.removePrefix("\uFEFF")
+        return String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
     }
+
+    /** 解不动（有非法或无法映射的字节）就返回 null，不拿替换符兜底。 */
+    private fun decodeStrict(bytes: ByteArray, charset: Charset): String? = runCatching {
+        charset.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    }.getOrNull()
 }
 
 /** 递归扫描题库目录：只收 `.csv`，子目录多深都跟下去（有上限）。 */
