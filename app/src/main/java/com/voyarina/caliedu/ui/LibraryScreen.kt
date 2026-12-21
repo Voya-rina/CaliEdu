@@ -404,7 +404,8 @@ fun LibraryScreen(
         val built = buildSections(library, docs)
         Triple(built.sections, built.pinned, built.loose)
     }
-    val openSessions = remember(quizSessions) { quizSessions.filter { !it.finished }.sortedByDescending { it.updatedAt } }
+    // 做完的轮次也留着：列表上要保留那条满进度条，只是不再高亮。
+    val sortedSessions = remember(quizSessions) { quizSessions.sortedByDescending { it.updatedAt } }
     Column(
         Modifier
             .fillMaxSize()
@@ -447,7 +448,7 @@ fun LibraryScreen(
                     listState = quizListState,
                     library = quizLibrary,
                     busy = quizBusy,
-                    sessions = openSessions,
+                    sessions = sortedSessions,
                     wrongBook = wrongBook,
                     sectionsOpen = sectionsOpen,
                     tags = quizTags,
@@ -1220,14 +1221,14 @@ private fun QuizTab(
                         groups.forEach { group ->
                             val title = groupTitle(folder, group)
                             val uris = group.files.map { it.uri }
-                            val groupActive = activeSessions.firstOrNull { it.key == "$title::${uris.joinToString("|")}" }
+                            val groupSession = sessions.firstOrNull { it.key == "$title::${uris.joinToString("|")}" }
                             val groupWrong = wrongCountFor(wrongBook, uris)
                             val groupKey = "$folderKey|${group.dir}"
                             val childrenOpen = sectionsOpen["group:$groupKey"] ?: group.files.isNotEmpty()
                             item(key = "qg-$groupKey") {
                                 QuizGroupHeader(
                                     group = group,
-                                    active = groupActive,
+                                    session = groupSession,
                                     wrong = groupWrong,
                                     open = childrenOpen,
                                     onToggle = { onToggleSection("group:$groupKey", !childrenOpen) },
@@ -1240,12 +1241,12 @@ private fun QuizTab(
                             }
                             if (childrenOpen) {
                                 items(group.files, key = { "qfile-$groupKey|${it.relPath}" }) { file ->
-                                    val fileActive = activeSessions.firstOrNull { it.key == "${file.title}::${file.uri}" }
+                                    val fileSession = sessions.firstOrNull { it.key == "${file.title}::${file.uri}" }
                                     val fileWrong = wrongCountFor(wrongBook, listOf(file.uri))
                                     val progress = wrongProgressFor(file, fileWrong, activeSessions)
                                     QuizFileCard(
                                         file = file,
-                                        session = fileActive,
+                                        session = fileSession,
                                         wrong = fileWrong,
                                         wrongDone = progress.done,
                                         wrongTotal = progress.total,
@@ -1519,7 +1520,7 @@ private fun ContinueCard(session: QuizSession, onContinue: () -> Unit, onDiscard
 @Composable
 private fun QuizGroupHeader(
     group: QuizGroup,
-    active: QuizSession?,
+    session: QuizSession?,
     wrong: Int,
     open: Boolean,
     onToggle: () -> Unit,
@@ -1528,9 +1529,10 @@ private fun QuizGroupHeader(
 ) {
     val skin = LocalSkin.current
     val canStart = group.files.any { it.error.isBlank() && it.total > 0 }
-    val acting = active != null
+    val done = session != null && (session.finished || (session.total > 0 && session.answered >= session.total))
+    val acting = session != null && !done
     val shape = RoundedCornerShape(skin.radiusChoice)
-    val ratio = if (active != null && active.total > 0) active.answered.toFloat() / active.total else 0f
+    val ratio = if (session != null && session.total > 0) session.answered.toFloat() / session.total else 0f
     val angle by animateFloatAsState(if (open) 90f else 0f, label = "quizGroupChevron")
     Column(
         Modifier
@@ -1571,7 +1573,7 @@ private fun QuizGroupHeader(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                if (active != null) "${active.answered}/${active.total} 题" else "${group.total} 题",
+                if (session != null) "${session.answered}/${session.total} 题" else "${group.total} 题",
                 fontSize = skin.fs(11f),
                 color = skin.sub,
             )
@@ -1598,7 +1600,7 @@ private fun QuizGroupHeader(
                 }
             }
         }
-        if (acting) {
+        if (session != null) {
             val barShape = RoundedCornerShape(100.dp)
             Box(
                 Modifier
@@ -1609,7 +1611,7 @@ private fun QuizGroupHeader(
             ) {
                 Box(
                     Modifier
-                        .fillMaxWidth(maxOf(ratio.coerceIn(0f, 1f), if ((active?.answered ?: 0) > 0) 0.03f else 0f))
+                        .fillMaxWidth(maxOf(ratio.coerceIn(0f, 1f), if (session.answered > 0) 0.03f else 0f))
                         .fillMaxHeight()
                         .background(skin.accent, barShape)
                 )
@@ -1663,8 +1665,11 @@ private fun QuizFileCard(
     val skin = LocalSkin.current
     val shape = RoundedCornerShape(skin.radiusCard)
     val broken = file.error.isNotBlank() || file.total == 0
-    val active = session != null && !broken
-    val ratio = if (session != null && session.total > 0) session.answered.toFloat() / session.total else 0f
+    val live = session?.takeIf { !broken }
+    val done = live != null && (live.finished || (live.total > 0 && live.answered >= live.total))
+    val active = live != null && !done
+    val showBar = live != null
+    val ratio = if (live != null && live.total > 0) live.answered.toFloat() / live.total else 0f
 
     Row(
         Modifier
@@ -1692,7 +1697,7 @@ private fun QuizFileCard(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 11.dp, end = 12.dp, top = 9.dp, bottom = if (active) 5.dp else 9.dp),
+                    .padding(start = 11.dp, end = 12.dp, top = 9.dp, bottom = if (showBar) 5.dp else 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -1729,7 +1734,7 @@ private fun QuizFileCard(
                 Text(
                     when {
                         broken -> "读不出题"
-                        session != null -> "${session.answered}/${session.total} 题"
+                        live != null -> "${live.answered}/${live.total} 题"
                         else -> "${file.total} 题"
                     },
                     fontSize = skin.fs(11.5f),
@@ -1741,10 +1746,10 @@ private fun QuizFileCard(
             if (tags.isNotEmpty()) {
                 TagChips(
                     tags = tags,
-                    modifier = Modifier.padding(start = 11.dp, end = 12.dp, bottom = if (active) 4.dp else 8.dp),
+                    modifier = Modifier.padding(start = 11.dp, end = 12.dp, bottom = if (showBar) 4.dp else 8.dp),
                 )
             }
-            if (active) {
+            if (showBar && live != null) {
                 val barShape = RoundedCornerShape(100.dp)
                 Box(
                     Modifier
@@ -1755,7 +1760,7 @@ private fun QuizFileCard(
                 ) {
                     Box(
                         Modifier
-                            .fillMaxWidth(maxOf(ratio.coerceIn(0f, 1f), if ((session?.answered ?: 0) > 0) 0.03f else 0f))
+                            .fillMaxWidth(maxOf(ratio.coerceIn(0f, 1f), if (live.answered > 0) 0.03f else 0f))
                             .fillMaxHeight()
                             .background(skin.accent, barShape)
                     )

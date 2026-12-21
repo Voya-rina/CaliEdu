@@ -347,6 +347,7 @@ fun CaliEduApp(
                                     }
                                 },
                                 onSelect = vm::quizSelect,
+                                onUnsure = vm::quizUnsure,
                                 onClearQuestion = vm::quizClearCurrent,
                                 onSubmit = vm::quizSubmit,
                                 onReveal = vm::quizReveal,

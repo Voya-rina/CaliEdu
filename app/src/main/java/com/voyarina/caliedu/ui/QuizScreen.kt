@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.Visibility
@@ -89,12 +90,14 @@ import kotlin.math.roundToInt
 /**
  * 答题分支的刷题页：和 md 阅读器同一套骨架——
  * 顶栏点标题开目录、下面是分段进度线、正文跟手左右滑动翻题、底部只留上一题/下一题。
- * 选择/判断题按下选项即判定，多选勾满自动判，填空可回车或按底部确认。
+ * 选择/判断题按下选项即判定，多选勾好后按确认提交，填空可回车或按底部确认；
+ * 拿不准的题点「不确定」直接按答错收进错题本。
  */
 @Composable
 fun QuizScreen(
     session: QuizSession?,
     onSelect: (String) -> Unit,
+    onUnsure: () -> Unit,
     onClearQuestion: () -> Unit,
     onSubmit: (String?) -> Unit,
     onReveal: () -> Unit,
@@ -250,12 +253,27 @@ fun QuizScreen(
                         dx = dx.value,
                         contentPad = PaddingValues(bottom = botPad),
                         onSelect = onSelect,
+                        onUnsure = onUnsure,
                         onSubmit = onSubmit,
                         onReveal = onReveal,
                     )
                 }
 
-                // 按屏幕右侧边缘也能翻到下一题
+                // 按屏幕左侧边缘回上一题
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .width(32.dp)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { turnTo(-1, canPrev, bodyWidth.toFloat(), onPrev) }
+                )
+
+                // 按屏幕右侧边缘也能翻到下一题；多选勾好后按这里是确认提交
+                val confirmPending = question.type == QuizType.MULTIPLE &&
+                    session.currentAnswer == null && session.selected.isNotBlank()
                 Box(
                     Modifier
                         .align(Alignment.CenterEnd)
@@ -264,7 +282,10 @@ fun QuizScreen(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { turnTo(1, true, bodyWidth.toFloat(), onNext) }
+                        ) {
+                            if (confirmPending) onSubmit(null)
+                            else turnTo(1, true, bodyWidth.toFloat(), onNext)
+                        }
                 )
 
                 Box(
@@ -616,6 +637,7 @@ private fun QuestionBody(
     dx: Float,
     contentPad: PaddingValues,
     onSelect: (String) -> Unit,
+    onUnsure: () -> Unit,
     onSubmit: (String?) -> Unit,
     onReveal: () -> Unit,
 ) {
@@ -782,6 +804,14 @@ private fun QuestionBody(
                         }
                     }
                 }
+            }
+        }
+
+        // 选项（或填空/简答的作答区）下面：「不确定」直接按答错收进错题本
+        if (!answered && !(isOpen && session.revealedNow)) {
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                QuizUnsureButton(onClick = onUnsure)
             }
         }
 
@@ -962,6 +992,39 @@ private fun QuizBarKey(
             contentDescription = label,
             tint = if (enabled) skin.onAccent else skin.line,
             modifier = Modifier.size(skin.ui(20f)),
+        )
+    }
+}
+
+/** 「不确定」：不猜，直接按答错收进错题本。 */
+@Composable
+private fun QuizUnsureButton(onClick: () -> Unit) {
+    val skin = LocalSkin.current
+    val shape = RoundedCornerShape(skin.radiusChoice)
+    Row(
+        Modifier
+            .height(skin.ui(48f))
+            .background(skin.codeBg, shape)
+            .border(1.dp, skin.line, shape)
+            .clip(shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 22.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.AutoMirrored.Rounded.HelpOutline,
+            contentDescription = null,
+            tint = skin.accent,
+            modifier = Modifier.size(skin.ui(21f)),
+        )
+        Spacer(Modifier.width(7.dp))
+        Text(
+            "不确定，加入错题本",
+            fontSize = skin.fs(14.5f),
+            fontWeight = FontWeight.Medium,
+            color = skin.accentDeep,
+            maxLines = 1,
         )
     }
 }

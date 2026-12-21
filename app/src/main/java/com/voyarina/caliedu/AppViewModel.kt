@@ -89,6 +89,9 @@ import java.util.UUID
 
 enum class Screen { RECORDS, SETTINGS, STYLE, MONET, MODEL, TERMINAL, DOCK, READER, LIBRARY, QUIZ, LESSON, PLAY, REVIEW }
 
+/** 点「不确定」时记下的作答内容：按答错计入，并收进错题本。 */
+const val UNSURE_RESPONSE = "不确定"
+
 /** 一轮刷题里某道题的作答记录。 */
 @Serializable
 data class QuizRecord(val response: String, val correct: Boolean)
@@ -1631,7 +1634,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 按下选项即作答：单选取该字母、判断取 √/×，立刻判定；
-     * 多选先勾选，勾满答案数就自动判，不够时也可以手动确认。
+     * 多选只切换勾选，要按右下角确认（或点右侧边缘）才提交。
      */
     fun quizSelect(value: String) {
         val s = activeSession() ?: return
@@ -1647,20 +1650,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val ch = value.firstOrNull() ?: return
                 val set = s.selected.toCharArray().filter { it in 'A'..'H' }.toMutableSet()
                 if (!set.add(ch)) set.remove(ch)
-                val sel = set.sorted().joinToString("")
-                val next = s.copy(selected = sel, updatedAt = System.currentTimeMillis())
-                if (sel.isNotEmpty() && sel.length >= q.correctKeys.size) {
-                    recordAnswer(next, sel, q.check(sel))
-                } else {
-                    putSession(next)
-                }
+                putSession(s.copy(selected = set.sorted().joinToString(""), updatedAt = System.currentTimeMillis()))
             }
 
             else -> Unit
         }
     }
 
-    /** 填空/多选的确认（多选勾满会自动判，这里只是兜底）。 */
+    /** 不确定：不猜，直接按答错记下并收进错题本，同时展开答案与解析。 */
+    fun quizUnsure() {
+        val s = activeSession() ?: return
+        if (s.finished || s.currentAnswer != null) return
+        if (s.current == null) return
+        recordAnswer(s, UNSURE_RESPONSE, false)
+        toast("已加入错题本")
+    }
+
+    /** 填空/多选的确认（多选勾好后按确认才提交）。 */
     fun quizSubmit(response: String? = null) {
         val s = activeSession() ?: return
         val q = s.current ?: return
