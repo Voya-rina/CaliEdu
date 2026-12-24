@@ -439,6 +439,7 @@ fun RecordsScreen(
     pendingCategory?.let { record ->
         CategoryPickerDialog(
             current = Category.majorOf(record.plan),
+            existing = records.map { Category.majorOf(it.plan) }.distinct(),
             onPick = { major ->
                 pendingCategory = null
                 onRecategorize(record.id, major)

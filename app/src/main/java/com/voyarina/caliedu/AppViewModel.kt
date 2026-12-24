@@ -289,8 +289,6 @@ data class UiState(
     /** 资料页按标签筛选：空 = 全部。阅读 / 答题各管各的。 */
     val readingTagFilter: String = "",
     val quizTagFilter: String = "",
-    /** 从阅读器回来且这趟真的改了进度时自增；阅读列表据此滚回顶部。 */
-    val readingTopTick: Int = 0,
     val quizLibrary: QuizLibrary = QuizLibrary(),
     val quizBusy: Boolean = false,
     /** 可以同时挂起多轮刷题，未完成的在答题页置顶显示进度。 */
@@ -360,8 +358,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val filling = mutableMapOf<Int, Job>()
     /** 记录写满被淘汰时只提醒一次，否则每答一题弹一次。 */
     private var evictWarned = false
-    /** 打开讲义时的进度，返回资料页时用来判断这趟阅读有没有真的推进。 */
-    private var docEntryProgress = -1
 
     var state by mutableStateOf(UiState())
         private set
@@ -671,12 +667,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             persist()
             switchLesson()
             val backTo = state.lessonReturn
-            // 讲义这趟真的读进去了（进度和进来时不一样）：它已经被顶到阅读列表最上面，
-            // 这时候还停在旧滚动位置会看不见它，让资料页把列表滚回顶部。
-            val readProgress = maxOf(state.progress.idx, state.readingAt)
-            val scrollReadingTop = state.isDoc && docEntryProgress >= 0 &&
-                readProgress != docEntryProgress && backTo == Screen.LIBRARY && state.libraryTab == 0
-            docEntryProgress = -1
             state = state.copy(
                 screen = backTo,
                 // 出栈动画还有 280ms。这时候 lesson 的那几个可见字段一个都不能动：
@@ -692,7 +682,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 askOpen = false,
                 asking = false,
                 askMessages = emptyList(),
-                readingTopTick = if (scrollReadingTop) state.readingTopTick + 1 else state.readingTopTick,
             )
             seconds = 0
             askInput = ""
@@ -1793,6 +1782,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         toast("本题记录已清空")
     }
 
+    /** 「点错了」：撤掉本题作答，重新做这一题；答错记进错题本的那条也一并撤掉。 */
+    fun quizRedoCurrent() {
+        val s = activeSession() ?: return
+        val q = s.current ?: return
+        val rec = s.answerAt(s.index) ?: return
+        val list = s.answers.toMutableList()
+        list[s.index] = null
+        putSession(
+            s.copy(
+                answers = list,
+                selected = "",
+                revealed = s.revealed - s.index,
+                autoNext = false,
+                finished = false,
+                updatedAt = System.currentTimeMillis(),
+            )
+        )
+        if (!rec.correct) {
+            val book = state.wrongBook.remove(q)
+            if (book != state.wrongBook) {
+                state = state.copy(wrongBook = book)
+                viewModelScope.launch { runCatching { store.saveWrongBook(book) } }
+            }
+        }
+        toast("已撤销，重新做这一题")
+    }
+
     /** 一轮做完后只重刷刚才错的那几道。 */
     fun quizRetryWrong() {
         val s = activeSession() ?: return
@@ -2051,7 +2067,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             mistakes = emptyList(),
             passed = emptySet(),
         )
-        docEntryProgress = 0
         saveRecord(record)
     }
 
@@ -3167,7 +3182,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
         askInput = ""
         askPartial = ""
-        docEntryProgress = if (record.isDoc) startIdx else -1
     }
 
     /**

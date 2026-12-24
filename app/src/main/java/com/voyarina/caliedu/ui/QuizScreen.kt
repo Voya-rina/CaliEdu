@@ -1,5 +1,6 @@
 package com.voyarina.caliedu.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -66,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.voyarina.caliedu.QuizRecord
 import com.voyarina.caliedu.QuizSession
 import com.voyarina.caliedu.core.QuizOption
@@ -102,6 +105,7 @@ fun QuizScreen(
     onSubmit: (String?) -> Unit,
     onReveal: () -> Unit,
     onSelfGrade: (Boolean) -> Unit,
+    onRedo: () -> Unit,
     onNext: () -> Unit,
     onPrev: () -> Unit,
     onJump: (Int) -> Unit,
@@ -256,29 +260,30 @@ fun QuizScreen(
                         onUnsure = onUnsure,
                         onSubmit = onSubmit,
                         onReveal = onReveal,
+                        onRedo = onRedo,
                     )
                 }
 
-                // 按屏幕左侧边缘回上一题
+                // 侧边点按翻页：未作答时只留屏幕下方空白那一截，免得点选项时误触；
+                // 作答后整条左右边缘都能上下页。
+                val sideHeight = if (session.currentAnswer != null) Modifier.fillMaxHeight() else Modifier.fillMaxHeight(0.4f)
                 Box(
                     Modifier
-                        .align(Alignment.CenterStart)
+                        .align(Alignment.BottomStart)
                         .width(32.dp)
-                        .fillMaxHeight()
+                        .then(sideHeight)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) { turnTo(-1, canPrev, bodyWidth.toFloat(), onPrev) }
                 )
-
-                // 按屏幕右侧边缘也能翻到下一题；多选勾好后按这里是确认提交
                 val confirmPending = question.type == QuizType.MULTIPLE &&
                     session.currentAnswer == null && session.selected.isNotBlank()
                 Box(
                     Modifier
-                        .align(Alignment.CenterEnd)
+                        .align(Alignment.BottomEnd)
                         .width(32.dp)
-                        .fillMaxHeight()
+                        .then(sideHeight)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -512,6 +517,7 @@ private fun QuizSettingsSheet(
 ) {
     val skin = LocalSkin.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var exportOpen by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -539,12 +545,13 @@ private fun QuizSettingsSheet(
             if (!finished) {
                 Spacer(Modifier.height(16.dp))
                 SectionLabel("阅读方式")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     ModePill("单步", active = !quickRead) { onToggleQuickRead() }
+                    Spacer(Modifier.width(8.dp))
                     ModePill("速读", active = quickRead) { onToggleQuickRead() }
+                    Spacer(Modifier.weight(1f))
+                    SkinSwitch(checked = quizBar, onCheckedChange = onQuizBar)
                 }
-                Spacer(Modifier.height(8.dp))
-                SheetToggleRow("顶栏显示速读开关", quizBar, onQuizBar)
 
                 Spacer(Modifier.height(16.dp))
                 SectionLabel("答题")
@@ -554,9 +561,37 @@ private fun QuizSettingsSheet(
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionLabel("导出")
-            SheetRow("导出学习记录 Markdown", onExportRecord)
-            SheetRow("复制当前进度", onCopyRecord)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { exportOpen = !exportOpen }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "导出",
+                    fontSize = skin.fs(11f),
+                    letterSpacing = 0.6.sp,
+                    color = skin.sub,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 2.dp),
+                )
+                Icon(
+                    Icons.Rounded.ExpandMore,
+                    contentDescription = if (exportOpen) "收起导出" else "展开导出",
+                    tint = skin.sub,
+                    modifier = Modifier
+                        .size(skin.ui(16f))
+                        .rotate(if (exportOpen) 180f else 0f),
+                )
+            }
+            AnimatedVisibility(visible = exportOpen) {
+                Column {
+                    SheetRow("导出学习记录 Markdown", onExportRecord)
+                    SheetRow("复制当前进度", onCopyRecord)
+                }
+            }
             Spacer(Modifier.height(26.dp))
         }
     }
@@ -640,6 +675,7 @@ private fun QuestionBody(
     onUnsure: () -> Unit,
     onSubmit: (String?) -> Unit,
     onReveal: () -> Unit,
+    onRedo: () -> Unit,
 ) {
     val skin = LocalSkin.current
     val record = session.currentAnswer
@@ -819,6 +855,10 @@ private fun QuestionBody(
         if (showFeedback) {
             Spacer(Modifier.height(18.dp))
             FeedbackBlock(question = question, session = session)
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                QuizPillButton("点错了", primary = false, height = 42f, onClick = onRedo)
+            }
         }
         Spacer(Modifier.height(18.dp))
     }

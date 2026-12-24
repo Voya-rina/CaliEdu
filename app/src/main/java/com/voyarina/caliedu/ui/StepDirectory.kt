@@ -10,6 +10,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -44,10 +46,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import androidx.compose.ui.text.style.TextOverflow
 import com.voyarina.caliedu.UiState
 import com.voyarina.caliedu.core.Category
 import com.voyarina.caliedu.model.OutlineNode
@@ -73,6 +85,9 @@ fun StepDirectorySheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pickCategory by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    // 这次按住时目录是不是已经在顶上：只有从顶部开始的下划才把卡片收起，
+    // 同一次手势从半路划到顶剩下的位移不算「下一次下划」。
+    val drag = remember { DirectoryDrag() }
 
     val nodes: List<OutlineNode> = remember(plan) {
         if (plan.outline.isNotEmpty()) plan.outline
@@ -114,7 +129,63 @@ fun StepDirectorySheet(
                 // 铺满整张目录卡片；没有中间悬停档，往下拖直接收起
                 .fillMaxHeight(0.94f)
                 .padding(horizontal = 20.dp)
+                .pointerInput(listState) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.type == PointerEventType.Press) {
+                                drag.armedAtTop = listState.firstVisibleItemIndex == 0 &&
+                                    listState.firstVisibleItemScrollOffset == 0
+                            }
+                        }
+                    }
+                }
+                .nestedScroll(
+                    remember(listState) {
+                        object : NestedScrollConnection {
+                            // 目录还没到顶时，下划剩下的位移只用来把目录滚到顶，不交给卡片收起。
+                            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                                if (source == NestedScrollSource.UserInput && available.y > 0f && !drag.armedAtTop) {
+                                    return Offset(0f, available.y)
+                                }
+                                return Offset.Zero
+                            }
+
+                            override suspend fun onPreFling(available: Velocity): Velocity =
+                                if (!drag.armedAtTop && available.y > 0f) available else Velocity.Zero
+
+                            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                                if (!drag.armedAtTop && available.y > 0f) available else Velocity.Zero
+                        }
+                    }
+                )
         ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .pointerInput(listState, drag) {
+                    val slop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var dragging = false
+                        var total = 0f
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val dy = change.positionChange().y
+                            if (!dragging) {
+                                total += dy
+                                if (abs(total) > slop) dragging = true
+                            } else if (!drag.armedAtTop && dy != 0f) {
+                                // 从半路按下时标题栏也跟着把目录滚回顶部，而不是把卡片拖下去
+                                change.consume()
+                                listState.dispatchRawDelta(-dy)
+                            }
+                        }
+                    }
+                }
+            ) {
             // 顶栏一行放不下长标题，完整名字放这里，想看全名时打开目录就能看到。
             if (plan.title.isNotBlank()) {
                 Text(
@@ -156,6 +227,7 @@ fun StepDirectorySheet(
                         modifier = Modifier.size(13.dp),
                     )
                 }
+            }
             }
             Spacer(Modifier.height(8.dp))
 
@@ -204,6 +276,7 @@ fun StepDirectorySheet(
     if (pickCategory) {
         CategoryPickerDialog(
             current = Category.majorOf(plan),
+            existing = state.records.map { Category.majorOf(it.plan) }.distinct(),
             onPick = { major ->
                 pickCategory = false
                 onRecategorize(major)
@@ -323,6 +396,11 @@ private fun OutlineRow(
             )
         }
     }
+}
+
+private class DirectoryDrag {
+    /** 按下那一刻目录是否已在顶部。 */
+    var armedAtTop: Boolean = true
 }
 
 /** 当前这节所属的所有分组下标：打开目录时只展开这一条路径，其余收起来。 */

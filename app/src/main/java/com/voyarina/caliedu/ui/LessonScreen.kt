@@ -1,5 +1,6 @@
 package com.voyarina.caliedu.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -68,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
@@ -405,7 +407,6 @@ fun LessonScreen(
             pickMark = state.isDoc && state.records.any { it.id == state.recordId && it.source.isNotBlank() },
             canRefresh = state.isDoc && state.records.any { it.id == state.recordId && it.uri.isNotBlank() },
             refreshing = state.docRefreshing,
-            allowPlay = state.settings.runCode && track == Track.CODE,
             onChangeScale = onScale,
             onCommitScale = onScaleCommit,
             onToggleReading = {
@@ -414,7 +415,10 @@ fun LessonScreen(
             },
             onReadingBar = onReadingBar,
             onMark = onSectionMark,
-            onRefresh = onRefreshDoc,
+            onRefresh = {
+                settingsOpen = false
+                onRefreshDoc()
+            },
             onExport = { kind ->
                 settingsOpen = false
                 onExport(kind)
@@ -555,7 +559,6 @@ private fun LessonSettingsSheet(
     pickMark: Boolean,
     canRefresh: Boolean,
     refreshing: Boolean,
-    allowPlay: Boolean,
     onChangeScale: (Float) -> Unit,
     onCommitScale: () -> Unit,
     onToggleReading: () -> Unit,
@@ -568,6 +571,7 @@ private fun LessonSettingsSheet(
     val skin = LocalSkin.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var markOpen by remember { mutableStateOf(false) }
+    var exportOpen by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -590,12 +594,13 @@ private fun LessonSettingsSheet(
 
             Spacer(Modifier.height(16.dp))
             SectionLabel("阅读方式")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 ModePill("单步", active = !reading) { onToggleReading() }
+                Spacer(Modifier.width(8.dp))
                 ModePill("通读", active = reading) { onToggleReading() }
+                Spacer(Modifier.weight(1f))
+                SkinSwitch(checked = readingBar, onCheckedChange = onReadingBar)
             }
-            Spacer(Modifier.height(8.dp))
-            SheetToggleRow("顶栏显示通读开关", readingBar, onReadingBar)
 
             if (pickMark) {
                 Spacer(Modifier.height(16.dp))
@@ -649,11 +654,37 @@ private fun LessonSettingsSheet(
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionLabel("导出")
-            SheetRow("Markdown 文件") { onExport(ExportKind.MARKDOWN) }
-            SheetRow("打印成 PDF") { onExport(ExportKind.PDF) }
-            SheetRow("复制全文") { onExport(ExportKind.COPY) }
-            if (allowPlay) SheetRow("试跑这段代码") { onExport(ExportKind.PLAY) }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { exportOpen = !exportOpen }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "导出",
+                    fontSize = skin.fs(11f),
+                    letterSpacing = 0.6.sp,
+                    color = skin.sub,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 2.dp),
+                )
+                Icon(
+                    Icons.Rounded.ExpandMore,
+                    contentDescription = if (exportOpen) "收起导出" else "展开导出",
+                    tint = skin.sub,
+                    modifier = Modifier
+                        .size(skin.ui(16f))
+                        .rotate(if (exportOpen) 180f else 0f),
+                )
+            }
+            AnimatedVisibility(visible = exportOpen) {
+                Column {
+                    SheetRow("Markdown 文件") { onExport(ExportKind.MARKDOWN) }
+                    SheetRow("打印成 PDF") { onExport(ExportKind.PDF) }
+                }
+            }
             Spacer(Modifier.height(26.dp))
         }
     }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -52,9 +51,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -137,15 +139,17 @@ fun CaliEduApp(
         val skin = LocalSkin.current
         val recordsHeader = remember { RecordsHeaderState() }
         val libraryHeader = remember { LibraryHeaderState() }
-        // 列表状态放在根层：进讲义时分页被移除，列表跟着销毁，回来才能停在原处。
-        val readingListState = rememberLazyListState()
-        val quizListState = rememberLazyListState()
-        // 从阅读器回来且这趟真改了进度：这份讲义已经顶到阅读列表最上面，
-        // 列表跟着滑回顶部，否则它可能落在当前可见范围之外。
-        LaunchedEffect(state.readingTopTick) {
-            if (state.readingTopTick <= 0) return@LaunchedEffect
-            withFrameNanos { }
-            runCatching { readingListState.animateScrollToItem(0) }
+        // 每个栏目点进去或从二级页回到根页，该栏目的列表都从顶部开始：
+        // 阅读 / 答题各换一份新的 LazyListState，记录 / 设置用重置号让整页重建。
+        var readingListState by remember { mutableStateOf(LazyListState()) }
+        var quizListState by remember { mutableStateOf(LazyListState()) }
+        val columnReset = remember { mutableStateMapOf<String, Int>() }
+        fun topColumn(key: String) {
+            when (key) {
+                DockItem.READING.key -> readingListState = LazyListState()
+                DockItem.QUIZ.key -> quizListState = LazyListState()
+                else -> columnReset[key] = (columnReset[key] ?: 0) + 1
+            }
         }
         val isRoot = state.screen == Screen.RECORDS ||
             state.screen == Screen.LIBRARY || state.screen == Screen.SETTINGS
@@ -169,6 +173,19 @@ fun CaliEduApp(
         )
         val chase = remember { PagerChase() }
         val relay = state.relay
+
+        // 从二级页回到根页：落到的这个栏目回到顶部。
+        val rootWasOff = remember { mutableStateOf(false) }
+        LaunchedEffect(isRoot) {
+            if (!isRoot) {
+                rootWasOff.value = true
+                return@LaunchedEffect
+            }
+            if (rootWasOff.value) {
+                rootWasOff.value = false
+                topColumn(currentDockKey)
+            }
+        }
 
         // 加载浮层盖着的时候，返回键先当作「取消」——否则会直接把 App 退掉，
         // 下次进来还留着上一次的「正在读题」。
@@ -210,6 +227,7 @@ fun CaliEduApp(
                 if (scrolling || chase.target != null) return@collect
                 val item = visibleDock.getOrNull(page) ?: return@collect
                 chase.target = page
+                topColumn(item.key)
                 val live = vm.state
                 if (dockKeyOf(live.screen, live.libraryTab) != item.key) vm.openDock(item)
             }
@@ -266,15 +284,20 @@ fun CaliEduApp(
                                 pageSpacing = 0.dp,
                             ) { page ->
                                 val item = visibleDock.getOrNull(page) ?: DockItem.RECORDS
-                                RootPage(
-                                    item = item,
-                                    state = state,
-                                    vm = vm,
-                                    recordsHeader = recordsHeader,
-                                    libraryHeader = libraryHeader,
-                                    readingListState = readingListState,
-                                    quizListState = quizListState,
-                                )
+                                val resetTick = if (item == DockItem.RECORDS || item == DockItem.SETTINGS) {
+                                    columnReset[item.key] ?: 0
+                                } else 0
+                                key(resetTick) {
+                                    RootPage(
+                                        item = item,
+                                        state = state,
+                                        vm = vm,
+                                        recordsHeader = recordsHeader,
+                                        libraryHeader = libraryHeader,
+                                        readingListState = readingListState,
+                                        quizListState = quizListState,
+                                    )
+                                }
                             }
                         }
                         val last = (visibleDock.size - 1).coerceAtLeast(1).toFloat()
@@ -283,7 +306,10 @@ fun CaliEduApp(
                         DockBar(
                             items = visibleDock,
                             fraction = fraction,
-                            onSelect = vm::openDock,
+                            onSelect = { item ->
+                                topColumn(item.key)
+                                vm.openDock(item)
+                            },
                         )
                     }
                 } else {
@@ -364,6 +390,7 @@ fun CaliEduApp(
                                 onSubmit = vm::quizSubmit,
                                 onReveal = vm::quizReveal,
                                 onSelfGrade = vm::quizSelfGrade,
+                                onRedo = vm::quizRedoCurrent,
                                 onNext = vm::quizNext,
                                 onPrev = vm::quizPrev,
                                 onJump = vm::quizJump,

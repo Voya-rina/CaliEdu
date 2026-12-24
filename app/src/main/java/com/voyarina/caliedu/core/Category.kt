@@ -12,7 +12,9 @@ import com.voyarina.caliedu.model.LessonPlan
 object Category {
 
     fun majorOf(plan: LessonPlan, hint: String = ""): String {
-        plan.tags.forEach { tag -> Subject.match(tag)?.let { return it } }
+        // 用户自己创建的标签直接放在第一位，不再往预设分类上折
+        val first = plan.tags.firstOrNull()?.trim().orEmpty()
+        if (first.isNotEmpty()) return Subject.match(first) ?: first
         val track = Track.of(plan.kind)
         return Subject.fallback(track, hint.ifBlank { plan.title + plan.oneLine })
     }
