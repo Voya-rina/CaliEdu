@@ -280,6 +280,8 @@ data class UiState(
     val textScale: Float = 1f,
     val library: PdfLibrary = PdfLibrary(),
     val libraryBusy: Boolean = false,
+    /** 阅读器正在从原文件重读当前讲义。 */
+    val docRefreshing: Boolean = false,
     /** 阅读 / 答题里各分组的手动展开覆盖：没记录过的组「有内容就默认展开」。 */
     val libSections: Map<String, Boolean> = emptyMap(),
     /** 资料页当前分支：0 阅读 / 1 答题。 */
@@ -2098,6 +2100,72 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
         saveRecord(updated)
         toast("分节标记：${MdLesson.labelOf(doc.mark)} · 共 $newTotal 节")
+    }
+
+    /**
+     * 从原文件重读当前讲义。
+     *
+     * 讲义打开后原文和切好的节都留在记录里，外部把 md 改了这边看不到。
+     * 按记录里的 uri 重读一遍、按当前分节标记重切，读到第几节沿着走。
+     */
+    fun refreshCurrentDoc() {
+        if (state.docRefreshing) return
+        val record = state.records.firstOrNull { it.id == state.recordId } ?: return
+        if (!state.isDoc || record.uri.isBlank()) return
+        val ctx = getApplication<Application>()
+        state = state.copy(docRefreshing = true, error = null)
+        viewModelScope.launch {
+            val raw = withContext(Dispatchers.IO) { readText(ctx, Uri.parse(record.uri)) }
+            if (raw.isNullOrBlank()) {
+                state = state.copy(docRefreshing = false)
+                toast("读不到这个文件，可能已被移动或删除")
+                return@launch
+            }
+            if (raw == record.source) {
+                state = state.copy(docRefreshing = false)
+                toast("原文没有变化")
+                return@launch
+            }
+            val doc = MdLesson.parse(raw, record.headline, record.mark)
+            if (doc.plan.steps.isEmpty()) {
+                state = state.copy(docRefreshing = false)
+                toast("这份 Markdown 里没找到可分节的标记")
+                return@launch
+            }
+            val total = doc.plan.steps.size
+            val idx = (if (state.reading && state.readingAt >= 0) state.readingAt else state.progress.idx)
+                .coerceIn(0, total - 1)
+            val passed = state.passed.filter { it < total }.toSet()
+            val updated = record.copy(
+                title = doc.plan.title,
+                oneLine = doc.plan.oneLine,
+                source = raw,
+                plan = doc.plan,
+                contents = emptyMap(),
+                mark = doc.mark,
+                cursor = idx,
+                passed = passed.sorted(),
+                readingAt = idx,
+                updatedAt = System.currentTimeMillis(),
+            )
+            val evicted = lessons.save(updated)
+            reportStoreIssues(evicted)
+            state = state.copy(
+                plan = doc.plan,
+                contents = doc.contents,
+                progress = Progress(idx = idx),
+                passed = passed,
+                readingAt = idx,
+                mark = doc.mark,
+                finished = false,
+                feedback = null,
+                waitingStep = -1,
+                docRefreshing = false,
+                records = (state.records.filterNot { it.id == updated.id } + updated)
+                    .sortedByDescending { it.updatedAt },
+            )
+            toast("已刷新 · 共 $total 节")
+        }
     }
 
     /**

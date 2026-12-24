@@ -389,6 +389,7 @@ fun CaliEduApp(
                                 onReadAt = vm::noteReadingAt,
                                 onRecategorize = { major -> vm.setCategory(state.recordId, major) },
                                 onSectionMark = vm::setSectionMark,
+                                onRefreshDoc = vm::refreshCurrentDoc,
                                 onGenerate = vm::ensureStep,
                                 onFocusStep = { index ->
                                     vm.toggleReading()

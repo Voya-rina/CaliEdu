@@ -133,6 +133,7 @@ fun LessonScreen(
     onReadAt: (Int) -> Unit,
     onRecategorize: (String) -> Unit,
     onSectionMark: (String) -> Unit,
+    onRefreshDoc: () -> Unit,
 ) {
     val skin = LocalSkin.current
     val plan = state.plan ?: return
@@ -402,6 +403,8 @@ fun LessonScreen(
             readingBar = state.readingBar,
             mark = state.mark,
             pickMark = state.isDoc && state.records.any { it.id == state.recordId && it.source.isNotBlank() },
+            canRefresh = state.isDoc && state.records.any { it.id == state.recordId && it.uri.isNotBlank() },
+            refreshing = state.docRefreshing,
             allowPlay = state.settings.runCode && track == Track.CODE,
             onChangeScale = onScale,
             onCommitScale = onScaleCommit,
@@ -411,6 +414,7 @@ fun LessonScreen(
             },
             onReadingBar = onReadingBar,
             onMark = onSectionMark,
+            onRefresh = onRefreshDoc,
             onExport = { kind ->
                 settingsOpen = false
                 onExport(kind)
@@ -549,12 +553,15 @@ private fun LessonSettingsSheet(
     readingBar: Boolean,
     mark: String,
     pickMark: Boolean,
+    canRefresh: Boolean,
+    refreshing: Boolean,
     allowPlay: Boolean,
     onChangeScale: (Float) -> Unit,
     onCommitScale: () -> Unit,
     onToggleReading: () -> Unit,
     onReadingBar: (Boolean) -> Unit,
     onMark: (String) -> Unit,
+    onRefresh: () -> Unit,
     onExport: (ExportKind) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -635,6 +642,12 @@ private fun LessonSettingsSheet(
                 }
             }
 
+            if (canRefresh) {
+                Spacer(Modifier.height(16.dp))
+                SectionLabel("原文")
+                RefreshDocRow(refreshing = refreshing, onClick = onRefresh)
+            }
+
             Spacer(Modifier.height(18.dp))
             SectionLabel("导出")
             SheetRow("Markdown 文件") { onExport(ExportKind.MARKDOWN) }
@@ -696,6 +709,39 @@ internal fun ModePill(label: String, active: Boolean, onClick: () -> Unit) {
             .clickable(enabled = !active) { onClick() }
             .padding(horizontal = 18.dp, vertical = 8.dp),
     )
+}
+
+@Composable
+private fun RefreshDocRow(refreshing: Boolean, onClick: () -> Unit) {
+    val skin = LocalSkin.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !refreshing, onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (refreshing) "正在重新读取…" else "重新读取原文件",
+            fontSize = skin.smallSize,
+            color = if (refreshing) skin.sub else skin.text,
+            modifier = Modifier.weight(1f),
+        )
+        if (refreshing) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(skin.ui(14f)),
+                strokeWidth = 1.5.dp,
+                color = skin.accent,
+            )
+        } else {
+            Icon(
+                Icons.Rounded.Refresh,
+                contentDescription = null,
+                tint = skin.line,
+                modifier = Modifier.size(skin.ui(16f)),
+            )
+        }
+    }
 }
 
 @Composable
