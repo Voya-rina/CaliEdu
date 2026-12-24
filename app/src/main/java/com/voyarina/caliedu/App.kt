@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -68,7 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import com.voyarina.caliedu.core.LessonDoc
 import com.voyarina.caliedu.core.Track
 import com.voyarina.caliedu.data.DockItem
@@ -166,6 +167,7 @@ fun CaliEduApp(
             initialPage = dockIndex,
             pageCount = { visibleDock.size.coerceAtLeast(1) },
         )
+        val chase = remember { PagerChase() }
         val relay = state.relay
 
         // 加载浮层盖着的时候，返回键先当作「取消」——否则会直接把 App 退掉，
@@ -182,6 +184,8 @@ fun CaliEduApp(
         }
 
         // 状态（点 dock / 设置里返回 / 隐藏当前页）→ 分页跟着滚过去。
+        // 不能拿 currentPage 判断要不要动：动画走到一半被打断时它可能已经等于新目标，
+        // 于是跳过动画停在两页中间。这里每次都从当前位置接着追新目标，最后一次点击一定到得了。
         LaunchedEffect(isRoot, dockIndex, visibleDock) {
             if (!isRoot) return@LaunchedEffect
             // 当前栏目被隐藏了（比如在 Dock 设置里关掉「设置」后退回来）：落到第一个还显示的栏目。
@@ -190,18 +194,26 @@ fun CaliEduApp(
                 vm.openDock(visibleDock.first())
                 return@LaunchedEffect
             }
-            if (pagerState.currentPage != dockIndex) {
-                runCatching { pagerState.animateScrollToPage(dockIndex) }
-            }
+            chase.target = dockIndex
+            runCatching { pagerState.animateScrollToPage(dockIndex) }
         }
-        // 手指滑完 → 把落到的栏目写回状态；初始值丢掉，别把刚恢复的旧页当成用户选择。
+        // 只有手指拖分页、松手停稳之后才把页码写回状态。
+        // 程序动画被打断时 settledPage 会暂落在中间某页，那不是用户选择，回写只会把刚点的栏目顶回去。
         LaunchedEffect(isRoot, visibleDock) {
             if (!isRoot) return@LaunchedEffect
-            snapshotFlow { pagerState.settledPage }.drop(1).collect { page ->
+            val dragWatch = launch {
+                pagerState.interactionSource.interactions.collect { interaction ->
+                    if (interaction is DragInteraction.Start) chase.target = null
+                }
+            }
+            snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }.collect { (scrolling, page) ->
+                if (scrolling || chase.target != null) return@collect
                 val item = visibleDock.getOrNull(page) ?: return@collect
+                chase.target = page
                 val live = vm.state
                 if (dockKeyOf(live.screen, live.libraryTab) != item.key) vm.openDock(item)
             }
+            dragWatch.cancel()
         }
 
         Box(
@@ -653,6 +665,16 @@ private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
             }
         }
     }
+}
+
+/**
+ * 根分页当前归谁管。
+ *
+ * [target] 非空 = 分页在追 state 指定的栏目，这期间停在哪一页都不算用户选择；
+ * 空 = 用户正拖着分页或刚松手，松手停稳后由分页反过来决定状态。
+ */
+private class PagerChase {
+    var target: Int? = null
 }
 
 @Composable
