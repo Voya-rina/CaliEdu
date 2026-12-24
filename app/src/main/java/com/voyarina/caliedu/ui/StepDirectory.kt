@@ -7,17 +7,18 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -53,7 +55,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
@@ -65,12 +66,133 @@ import com.voyarina.caliedu.core.Category
 import com.voyarina.caliedu.model.OutlineNode
 
 /**
+ * 目录弹层的共用骨架：阅读器的分节目录和答题器的题号目录都走这一份。
+ *
+ * 标题栏放进 LazyColumn 里当第一项，整个面板就是一个原生可滚动的列表：
+ * 上滑有正常的惯性和松手滑动，不会卡顿。卡片收起的判定是：
+ * 只有按住那一刻目录已经在最顶上，这次手势的下划才把卡片收起来；
+ * 从半路开始的下划只把目录滚回顶部，滚到顶后同一次手势也不会顺势收卡片。
+ */
+@OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    ExperimentalFoundationApi::class,
+)
+@Composable
+internal fun DirectorySheet(
+    title: String?,
+    subtitle: String,
+    initialScrollTo: Int = -1,
+    onDismiss: () -> Unit,
+    headerExtra: @Composable RowScope.() -> Unit = {},
+    content: LazyListScope.() -> Unit,
+) {
+    val skin = LocalSkin.current
+    // 没有半屏悬停这一档：打开就是满屏，往下拖直接关掉。
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val listState = rememberLazyListState()
+    // 这次按住时目录是不是已经在顶上。
+    val drag = remember { DirectoryDrag() }
+
+    LaunchedEffect(initialScrollTo) {
+        if (initialScrollTo > 0) runCatching { listState.scrollToItem(initialScrollTo) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = skin.bg,
+        dragHandle = { SheetDragHandle() },
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.94f)
+                .pointerInput(listState, drag) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.type == PointerEventType.Press) {
+                                drag.atTop = listState.firstVisibleItemIndex == 0 &&
+                                    listState.firstVisibleItemScrollOffset == 0
+                            }
+                        }
+                    }
+                }
+                .nestedScroll(
+                    remember(listState, drag) {
+                        object : NestedScrollConnection {
+                            // 目录还没到顶时，下划剩下的位移只用来把目录滚到顶，不交给卡片收起。
+                            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                                if (source == NestedScrollSource.UserInput) {
+                                    // 同一次手势里只要往列表深处滑过，就不再算「从顶部开始的下划」。
+                                    if (consumed.y < 0f) drag.atTop = false
+                                    if (available.y > 0f && !drag.atTop) return Offset(0f, available.y)
+                                }
+                                return Offset.Zero
+                            }
+
+                            // 同一次手势松手后的惯性也别把卡片带下去。
+                            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                                if (!drag.atTop && available.y > 0f) available else Velocity.Zero
+                        }
+                    }
+                )
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                // 标题栏固定在顶部，列表滚动时不跟着划走；又因为它在列表里，
+                // 按住标题栏拖动同样能正常滚动目录，不会误触发卡片收起。
+                stickyHeader(key = "directory_header") {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(skin.bg),
+                    ) {
+                        if (!title.isNullOrBlank()) {
+                            Text(
+                                title,
+                                fontSize = skin.bodySize,
+                                fontWeight = FontWeight.Medium,
+                                color = skin.text,
+                                modifier = Modifier.padding(bottom = 6.dp),
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "目录",
+                                fontSize = skin.stepTitleSize * 0.9f,
+                                fontWeight = FontWeight.Bold,
+                                color = skin.text,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                subtitle,
+                                fontSize = skin.fs(11.5f),
+                                color = skin.sub,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            headerExtra()
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                content()
+            }
+        }
+    }
+}
+
+/**
  * 目录。长课听到一半想跳回去看某一节，比一路点「下一步」现实得多。
  *
  * 讲义按标题层级列成树：`第 1 章` 下面是 `1.1`、`1.2`，默认只展开当前读到的这一章，
  * 不然一本 146 节的书一打开就是一条滚不到头的长表。分组只负责折叠，点节号才跳。
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun StepDirectorySheet(
     state: UiState,
@@ -81,13 +203,7 @@ fun StepDirectorySheet(
 ) {
     val skin = LocalSkin.current
     val plan = state.plan ?: return
-    // 没有半屏悬停这一档：打开就是满屏，往下拖直接关掉。
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pickCategory by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
-    // 这次按住时目录是不是已经在顶上：只有从顶部开始的下划才把卡片收起，
-    // 同一次手势从半路划到顶剩下的位移不算「下一次下划」。
-    val drag = remember { DirectoryDrag() }
 
     val nodes: List<OutlineNode> = remember(plan) {
         if (plan.outline.isNotEmpty()) plan.outline
@@ -103,172 +219,70 @@ fun StepDirectorySheet(
         outlineMarks(nodes, state.passed, currentIndex)
     }
 
-    // 打开时把当前这节滚到眼前，省得每次自己找。
+    // 打开时把当前这节滚到眼前，省得每次自己找。标题占列表第 0 项。
     val cursor = nodes.indexOfFirst { it.step == currentIndex && !it.group }
-    LaunchedEffect(Unit) {
-        if (cursor > 0) listState.scrollToItem(cursor)
-    }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = skin.bg,
-        dragHandle = {
-            Box(Modifier.padding(vertical = 10.dp)) {
-                Box(
-                    Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .background(skin.line, CircleShape)
+    DirectorySheet(
+        title = plan.title,
+        subtitle = "${plan.steps.size} 节",
+        initialScrollTo = if (cursor > 0) cursor + 1 else -1,
+        onDismiss = onDismiss,
+        headerExtra = {
+            // 自动分类只看题面，猜错很常见；改的地方就放在这里，看目录时顺手能改。
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(100.dp))
+                    .background(skin.codeBg)
+                    .clickable { pickCategory = true }
+                    .padding(start = 11.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    Category.majorOf(plan),
+                    fontSize = skin.fs(11.5f),
+                    color = skin.accentDeep,
+                )
+                Spacer(Modifier.width(3.dp))
+                Icon(
+                    Icons.Rounded.ExpandMore,
+                    contentDescription = "改分类",
+                    tint = skin.accentDeep.copy(alpha = 0.6f),
+                    modifier = Modifier.size(13.dp),
                 )
             }
         },
     ) {
-        Column(
-            Modifier
-                // 铺满整张目录卡片；没有中间悬停档，往下拖直接收起
-                .fillMaxHeight(0.94f)
-                .padding(horizontal = 20.dp)
-                .pointerInput(listState) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (event.type == PointerEventType.Press) {
-                                drag.armedAtTop = listState.firstVisibleItemIndex == 0 &&
-                                    listState.firstVisibleItemScrollOffset == 0
-                            }
-                        }
-                    }
-                }
-                .nestedScroll(
-                    remember(listState) {
-                        object : NestedScrollConnection {
-                            // 目录还没到顶时，下划剩下的位移只用来把目录滚到顶，不交给卡片收起。
-                            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                                if (source == NestedScrollSource.UserInput && available.y > 0f && !drag.armedAtTop) {
-                                    return Offset(0f, available.y)
-                                }
-                                return Offset.Zero
-                            }
-
-                            override suspend fun onPreFling(available: Velocity): Velocity =
-                                if (!drag.armedAtTop && available.y > 0f) available else Velocity.Zero
-
-                            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
-                                if (!drag.armedAtTop && available.y > 0f) available else Velocity.Zero
-                        }
-                    }
-                )
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .pointerInput(listState, drag) {
-                    val slop = viewConfiguration.touchSlop
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        var dragging = false
-                        var total = 0f
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            val dy = change.positionChange().y
-                            if (!dragging) {
-                                total += dy
-                                if (abs(total) > slop) dragging = true
-                            } else if (!drag.armedAtTop && dy != 0f) {
-                                // 从半路按下时标题栏也跟着把目录滚回顶部，而不是把卡片拖下去
-                                change.consume()
-                                listState.dispatchRawDelta(-dy)
-                            }
-                        }
-                    }
-                }
+        itemsIndexed(nodes) { index, node ->
+            // 所有行都在列表里，靠显隐动画把整棵子树摊开 / 收拢
+            AnimatedVisibility(
+                visible = index in visible,
+                enter = expandVertically(tween(220), expandFrom = Alignment.Top) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
             ) {
-            // 顶栏一行放不下长标题，完整名字放这里，想看全名时打开目录就能看到。
-            if (plan.title.isNotBlank()) {
-                Text(
-                    plan.title,
-                    fontSize = skin.bodySize,
-                    fontWeight = FontWeight.Medium,
-                    color = skin.text,
-                    modifier = Modifier.padding(bottom = 6.dp),
+                OutlineRow(
+                    node = node,
+                    current = !node.group && node.step == currentIndex,
+                    passed = if (node.group) index in marks.done else node.step in state.passed,
+                    // 正在读（含当前节）1.5dp 并强调；读过没读完的章只描 0.5dp 极淡细框，不改字色底色
+                    frameWidth = when {
+                        node.group -> when {
+                            index in marks.active -> 1.5.dp
+                            index in marks.partial -> 0.5.dp
+                            else -> 0.dp
+                        }
+                        node.step == currentIndex -> 1.5.dp
+                        else -> 0.dp
+                    },
+                    highlight = if (node.group) index in marks.active else node.step == currentIndex,
+                    open = expanded.contains(index),
+                    onClick = {
+                        if (node.group) {
+                            expanded = if (expanded.contains(index)) expanded - index else expanded + index
+                        } else {
+                            onPick(node.step)
+                        }
+                    },
                 )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("目录", fontSize = skin.stepTitleSize * 0.9f, fontWeight = FontWeight.Bold, color = skin.text)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "${plan.steps.size} 节",
-                    fontSize = skin.fs(11.5f),
-                    color = skin.sub,
-                )
-                Spacer(Modifier.weight(1f))
-                // 自动分类只看题面，猜错很常见；改的地方就放在这里，看目录时顺手能改。
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(100.dp))
-                        .background(skin.codeBg)
-                        .clickable { pickCategory = true }
-                        .padding(start = 11.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        Category.majorOf(plan),
-                        fontSize = skin.fs(11.5f),
-                        color = skin.accentDeep,
-                    )
-                    Spacer(Modifier.width(3.dp))
-                    Icon(
-                        Icons.Rounded.ExpandMore,
-                        contentDescription = "改分类",
-                        tint = skin.accentDeep.copy(alpha = 0.6f),
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
-            }
-            }
-            Spacer(Modifier.height(8.dp))
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                itemsIndexed(nodes) { index, node ->
-                    // 所有行都在列表里，靠显隐动画把整棵子树摊开 / 收拢
-                    AnimatedVisibility(
-                        visible = index in visible,
-                        enter = expandVertically(tween(220), expandFrom = Alignment.Top) + fadeIn(tween(180)),
-                        exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
-                    ) {
-                        OutlineRow(
-                            node = node,
-                            current = !node.group && node.step == currentIndex,
-                            passed = if (node.group) index in marks.done else node.step in state.passed,
-                            // 正在读（含当前节）1.5dp 并强调；读过没读完的章只描 0.5dp 极淡细框，不改字色底色
-                            frameWidth = when {
-                                node.group -> when {
-                                    index in marks.active -> 1.5.dp
-                                    index in marks.partial -> 0.5.dp
-                                    else -> 0.dp
-                                }
-                                node.step == currentIndex -> 1.5.dp
-                                else -> 0.dp
-                            },
-                            highlight = if (node.group) index in marks.active else node.step == currentIndex,
-                            open = expanded.contains(index),
-                            onClick = {
-                                if (node.group) {
-                                    expanded = if (expanded.contains(index)) expanded - index else expanded + index
-                                } else {
-                                    onPick(node.step)
-                                }
-                            },
-                        )
-                    }
-                }
             }
         }
     }
@@ -400,7 +414,7 @@ private fun OutlineRow(
 
 private class DirectoryDrag {
     /** 按下那一刻目录是否已在顶部。 */
-    var armedAtTop: Boolean = true
+    var atTop: Boolean = true
 }
 
 /** 当前这节所属的所有分组下标：打开目录时只展开这一条路径，其余收起来。 */

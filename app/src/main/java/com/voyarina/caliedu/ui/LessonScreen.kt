@@ -577,16 +577,7 @@ private fun LessonSettingsSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = skin.bg,
-        dragHandle = {
-            Box(Modifier.padding(vertical = 10.dp)) {
-                Box(
-                    Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .background(skin.line, CircleShape)
-                )
-            }
-        },
+        dragHandle = { SheetDragHandle() },
     ) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             SectionLabel("字号")
@@ -654,36 +645,13 @@ private fun LessonSettingsSheet(
             }
 
             Spacer(Modifier.height(18.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { exportOpen = !exportOpen }
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            CollapsibleSection(
+                title = "导出",
+                open = exportOpen,
+                onToggle = { exportOpen = !exportOpen },
             ) {
-                Text(
-                    "导出",
-                    fontSize = skin.fs(11f),
-                    letterSpacing = 0.6.sp,
-                    color = skin.sub,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 2.dp),
-                )
-                Icon(
-                    Icons.Rounded.ExpandMore,
-                    contentDescription = if (exportOpen) "收起导出" else "展开导出",
-                    tint = skin.sub,
-                    modifier = Modifier
-                        .size(skin.ui(16f))
-                        .rotate(if (exportOpen) 180f else 0f),
-                )
-            }
-            AnimatedVisibility(visible = exportOpen) {
-                Column {
-                    SheetRow("Markdown 文件") { onExport(ExportKind.MARKDOWN) }
-                    SheetRow("打印成 PDF") { onExport(ExportKind.PDF) }
-                }
+                SheetRow("Markdown 文件") { onExport(ExportKind.MARKDOWN) }
+                SheetRow("打印成 PDF") { onExport(ExportKind.PDF) }
             }
             Spacer(Modifier.height(26.dp))
         }

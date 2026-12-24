@@ -523,16 +523,7 @@ private fun QuizSettingsSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = skin.bg,
-        dragHandle = {
-            Box(Modifier.padding(vertical = 10.dp)) {
-                Box(
-                    Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .background(skin.line, CircleShape)
-                )
-            }
-        },
+        dragHandle = { SheetDragHandle() },
     ) {
         Column(
             Modifier
@@ -561,36 +552,13 @@ private fun QuizSettingsSheet(
             }
 
             Spacer(Modifier.height(18.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { exportOpen = !exportOpen }
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            CollapsibleSection(
+                title = "导出",
+                open = exportOpen,
+                onToggle = { exportOpen = !exportOpen },
             ) {
-                Text(
-                    "导出",
-                    fontSize = skin.fs(11f),
-                    letterSpacing = 0.6.sp,
-                    color = skin.sub,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 2.dp),
-                )
-                Icon(
-                    Icons.Rounded.ExpandMore,
-                    contentDescription = if (exportOpen) "收起导出" else "展开导出",
-                    tint = skin.sub,
-                    modifier = Modifier
-                        .size(skin.ui(16f))
-                        .rotate(if (exportOpen) 180f else 0f),
-                )
-            }
-            AnimatedVisibility(visible = exportOpen) {
-                Column {
-                    SheetRow("导出学习记录 Markdown", onExportRecord)
-                    SheetRow("复制当前进度", onCopyRecord)
-                }
+                SheetRow("导出学习记录 Markdown", onExportRecord)
+                SheetRow("复制当前进度", onCopyRecord)
             }
             Spacer(Modifier.height(26.dp))
         }
@@ -1314,72 +1282,23 @@ private fun QuizDirectorySheet(
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val skin = LocalSkin.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(Unit) {
-        if (session.index > 0) runCatching { listState.scrollToItem(session.index) }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = skin.bg,
-        dragHandle = {
-            Box(Modifier.padding(vertical = 10.dp)) {
-                Box(
-                    Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .background(skin.line, CircleShape)
-                )
-            }
-        },
+    // 标题占列表第 0 项，当前题在第一项之后。
+    DirectorySheet(
+        title = session.title,
+        subtitle = "${session.total} 题 · 已答 ${session.answered}",
+        initialScrollTo = if (session.index > 0) session.index + 1 else -1,
+        onDismiss = onDismiss,
     ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.94f)
-                .padding(horizontal = 20.dp)
-        ) {
-            if (session.title.isNotBlank()) {
-                Text(
-                    session.title,
-                    fontSize = skin.bodySize,
-                    fontWeight = FontWeight.Medium,
-                    color = skin.text,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("目录", fontSize = skin.stepTitleSize * 0.9f, fontWeight = FontWeight.Bold, color = skin.text)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "${session.total} 题 · 已答 ${session.answered}",
-                    fontSize = skin.fs(11.5f),
-                    color = skin.sub,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                itemsIndexed(session.questions) { index, q ->
-                    val record = session.answerAt(index)
-                    val current = index == session.index
-                    QuizOutlineRow(
-                        index = index,
-                        question = q,
-                        current = current,
-                        record = record,
-                        onClick = { onPick(index) },
-                    )
-                }
-            }
+        itemsIndexed(session.questions) { index, q ->
+            val record = session.answerAt(index)
+            val current = index == session.index
+            QuizOutlineRow(
+                index = index,
+                question = q,
+                current = current,
+                record = record,
+                onClick = { onPick(index) },
+            )
         }
     }
 }
