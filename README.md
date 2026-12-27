@@ -71,3 +71,7 @@ app/src/test/                  单元测试
 
 本项目由 QuestEdu（Python 伴学 demo）演进而来，仓库只保留 Android 正式工程；旧 demo 与开发记录未纳入版本库。
 
+## 协议
+
+本项目依 MIT License 授权，详见 `LICENSE`；第三方依赖各自遵循其许可协议。
+
