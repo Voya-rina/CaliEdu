@@ -105,7 +105,6 @@ import androidx.compose.ui.zIndex
 import com.voyarina.caliedu.QuizGroup
 import com.voyarina.caliedu.QuizMode
 import com.voyarina.caliedu.QuizSession
-import com.voyarina.caliedu.core.Category
 import com.voyarina.caliedu.data.LessonRecord
 import com.voyarina.caliedu.data.LibraryFolder
 import com.voyarina.caliedu.data.PdfItem
@@ -541,9 +540,11 @@ fun LibraryScreen(
     }
 
     tagEditTarget?.let { target ->
-        TagEditDialog(
-            title = target.title,
+        TagEditorDialog(
+            title = "标签",
+            subtitle = target.title,
             initial = target.initial,
+            suggestions = (if (target.quiz) quizTags else libraryTags).values.flatten(),
             onConfirm = { tags ->
                 if (target.quiz) onQuizFileTags(target.key, tags) else onEntryTags(target.key, tags)
                 tagEditTarget = null
@@ -1730,6 +1731,10 @@ private fun QuizFileCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (tags.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    TagChips(tags)
+                }
                 Spacer(Modifier.width(8.dp))
                 Text(
                     when {
@@ -1741,12 +1746,6 @@ private fun QuizFileCard(
                     color = if (broken) skin.wrong else if (active) skin.accentDeep else skin.sub,
                     fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1,
-                )
-            }
-            if (tags.isNotEmpty()) {
-                TagChips(
-                    tags = tags,
-                    modifier = Modifier.padding(start = 11.dp, end = 12.dp, bottom = if (showBar) 4.dp else 8.dp),
                 )
             }
             if (showBar && live != null) {
@@ -1928,18 +1927,25 @@ private fun EntryCard(
             }
 
             Spacer(Modifier.height(3.dp))
-            Text(
-                text = subtitleOf(entry),
-                fontSize = skin.fs(11.5f),
-                color = skin.sub,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(end = 8.dp),
-            )
-
-            if (tags.isNotEmpty()) {
-                Spacer(Modifier.height(5.dp))
-                TagChips(tags, Modifier.padding(end = 8.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(skin.ui(20f))
+                    .padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = subtitleOf(entry),
+                    fontSize = skin.fs(11.5f),
+                    color = skin.sub,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (tags.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    TagChips(tags)
+                }
             }
 
             if (doc != null) {
@@ -1973,7 +1979,6 @@ private fun subtitleOf(entry: Entry): String {
         buildString {
             append(if (doc.finished) "已读完" else "第 ${doc.cursor + 1} / ${doc.total} 节")
             append(" · ").append(agoText(doc.updatedAt))
-            append(" · ").append(Category.majorOf(doc.plan))
         }
     } else {
         buildString {
@@ -2272,6 +2277,7 @@ private fun TagChips(tags: List<String>, modifier: Modifier = Modifier) {
             Text(
                 if (tag.length > 8) tag.take(8) + "…" else tag,
                 fontSize = skin.fs(10f),
+                lineHeight = skin.fs(10f),
                 color = skin.accentDeep,
                 maxLines = 1,
                 modifier = Modifier
@@ -2280,74 +2286,9 @@ private fun TagChips(tags: List<String>, modifier: Modifier = Modifier) {
             )
         }
         if (tags.size > 2) {
-            Text("+${tags.size - 2}", fontSize = skin.fs(10f), color = skin.sub)
+            Text("+${tags.size - 2}", fontSize = skin.fs(10f), lineHeight = skin.fs(10f), color = skin.sub)
         }
     }
-}
-
-private fun parseTagInput(raw: String): List<String> =
-    raw.split(',', '，', '、', ';', '；', ' ', '\t', '\n')
-        .map { it.trim().trimStart('#').take(16) }
-        .filter { it.isNotBlank() }
-        .distinct()
-        .take(8)
-
-@Composable
-private fun TagEditDialog(
-    title: String,
-    initial: List<String>,
-    onConfirm: (List<String>) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val skin = LocalSkin.current
-    var text by remember { mutableStateOf(initial.joinToString(" ")) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = skin.surface,
-        shape = RoundedCornerShape(skin.radiusCard),
-        title = {
-            Text("标签", fontSize = skin.fs(15.5f), fontWeight = FontWeight.Medium, color = skin.text)
-        },
-        text = {
-            Column {
-                Text(
-                    title,
-                    fontSize = skin.fs(11.5f),
-                    color = skin.sub,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(8.dp))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(skin.codeBg, RoundedCornerShape(skin.radiusChoice))
-                        .border(0.5.dp, skin.line, RoundedCornerShape(skin.radiusChoice))
-                        .padding(horizontal = 10.dp, vertical = 9.dp)
-                ) {
-                    if (text.isEmpty()) {
-                        Text("用空格或逗号隔开多个标签", fontSize = skin.smallSize, color = skin.sub)
-                    }
-                    BasicTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        singleLine = true,
-                        textStyle = TextStyle(fontSize = skin.smallSize, color = skin.text),
-                        cursorBrush = SolidColor(skin.accent),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("留空保存就是清掉标签", fontSize = skin.fs(11f), color = skin.sub)
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionLabel("算了", primary = false, enabled = true, onClick = onDismiss)
-                ActionLabel("保存", primary = true, enabled = true, onClick = { onConfirm(parseTagInput(text)) })
-            }
-        },
-    )
 }
 
 @Composable

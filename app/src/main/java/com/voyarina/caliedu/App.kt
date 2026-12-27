@@ -99,6 +99,7 @@ import com.voyarina.caliedu.ui.ReviewScreen
 import com.voyarina.caliedu.ui.SettingsHome
 import com.voyarina.caliedu.ui.TerminalScreen
 import com.voyarina.caliedu.ui.StyleScreen
+import com.voyarina.caliedu.ui.TagEditorDialog
 import com.voyarina.caliedu.ui.UiStyle
 
 @Composable
@@ -427,6 +428,7 @@ fun CaliEduApp(
                                 onReadingBar = vm::setReadingBar,
                                 onReadAt = vm::noteReadingAt,
                                 onRecategorize = { major -> vm.setCategory(state.recordId, major) },
+                                onSaveTags = vm::setCurrentReadingTags,
                                 onSectionMark = vm::setSectionMark,
                                 onRefreshDoc = vm::refreshCurrentDoc,
                                 onGenerate = vm::ensureStep,
@@ -483,6 +485,19 @@ fun CaliEduApp(
                     onCancel = vm::relayCancel,
                 )
             }
+        }
+
+        if (state.tagPromptKey.isNotBlank()) {
+            TagEditorDialog(
+                title = "给这份讲义加个标签？",
+                subtitle = state.tagPromptTitle,
+                hint = "标签完全由你定义，方便以后按标签筛选。这次邀请后不会再提醒。",
+                suggestions = state.library.tags.values.flatten(),
+                confirmText = "保存标签",
+                dismissText = "暂不",
+                onConfirm = vm::saveTagPrompt,
+                onDismiss = vm::dismissTagPrompt,
+            )
         }
 
         if (state.loading != null && relay == null) {

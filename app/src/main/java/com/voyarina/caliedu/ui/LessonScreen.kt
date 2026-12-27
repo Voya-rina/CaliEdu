@@ -93,6 +93,7 @@ import com.voyarina.caliedu.core.Track
 import com.voyarina.caliedu.core.Verdict
 import com.voyarina.caliedu.data.ChannelMode
 import com.voyarina.caliedu.data.TextScale
+import com.voyarina.caliedu.data.readingTagKey
 import com.voyarina.caliedu.model.Choice
 import com.voyarina.caliedu.model.StepContent
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -134,6 +135,7 @@ fun LessonScreen(
     onReadingBar: (Boolean) -> Unit,
     onReadAt: (Int) -> Unit,
     onRecategorize: (String) -> Unit,
+    onSaveTags: (List<String>) -> Unit = {},
     onSectionMark: (String) -> Unit,
     onRefreshDoc: () -> Unit,
 ) {
@@ -442,6 +444,7 @@ fun LessonScreen(
                 }
             },
             onRecategorize = onRecategorize,
+            onSaveTags = onSaveTags,
             onDismiss = { dirOpen = false },
         )
     }
@@ -497,11 +500,17 @@ private fun TopBar(
                     modifier = Modifier.size(skin.ui(13f)),
                 )
             }
-            val tag = Category.majorOf(plan)
+            val tag = if (state.isDoc) {
+                val rec = state.records.firstOrNull { it.id == state.recordId }
+                state.library.tags[readingTagKey(rec, state.library.allItems, state.recordId)]
+                    .orEmpty().take(2).joinToString("、")
+            } else {
+                Category.majorOf(plan)
+            }
             val unit = if (state.isDoc) "节" else "步"
             val meta = when {
                 state.reading -> "通读 · 第 ${readingIndex + 1} / ${plan.steps.size} $unit"
-                state.isDoc -> "第 ${state.progress.idx + 1} / ${plan.steps.size} $unit · $tag"
+                state.isDoc -> "第 ${state.progress.idx + 1} / ${plan.steps.size} $unit" + if (tag.isNotBlank()) " · $tag" else ""
                 state.offline -> "示例 · 第 ${state.progress.idx + 1} 步"
                 else -> buildString {
                     append("第 ${state.progress.idx + 1} 步")

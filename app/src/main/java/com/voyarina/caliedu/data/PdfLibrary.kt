@@ -82,6 +82,8 @@ data class PdfLibrary(
     val folders: List<LibraryFolder> = emptyList(),
     /** 用户自定义标签：key 是条目稳定标识（文件 uri，或没有文件的讲义用记录 id）。 */
     val tags: Map<String, List<String>> = emptyMap(),
+    /** 已经邀请过分类的条目 key；每份讲义只在第一次打开时提醒一次。 */
+    val tagPrompted: List<String> = emptyList(),
 ) {
     /** 统一视图：新数据看 [folders]，老存档退回单文件夹字段。 */
     val allFolders: List<LibraryFolder>
@@ -147,6 +149,17 @@ data class PdfLibrary(
         extraItems = extraItems.filterNot { it.uri == item.uri },
         hidden = (hidden + item.uri).distinct(),
     )
+}
+
+/** 阅读标签统一存进 PdfLibrary.tags 的 key；与 LibraryScreen 的 Entry.tagKey 保持一致。 */
+fun readingTagKey(record: LessonRecord?, items: List<PdfItem> = emptyList(), fallbackId: String = ""): String {
+    if (record == null) return fallbackId
+    val uri = record.uri.ifBlank {
+        items.firstOrNull {
+            it.isMarkdown && it.name.substringBeforeLast('.').equals(record.headline, ignoreCase = true)
+        }?.uri.orEmpty()
+    }
+    return uri.ifBlank { record.id.ifBlank { fallbackId } }
 }
 
 /**

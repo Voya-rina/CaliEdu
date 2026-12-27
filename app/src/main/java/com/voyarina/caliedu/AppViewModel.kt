@@ -51,6 +51,7 @@ import com.voyarina.caliedu.data.SettingsStore
 import com.voyarina.caliedu.data.TextDecode
 import com.voyarina.caliedu.data.TextScale
 import com.voyarina.caliedu.data.ThemeMode
+import com.voyarina.caliedu.data.readingTagKey
 import com.voyarina.caliedu.data.WrongBook
 import com.voyarina.caliedu.data.WrongEntry
 import com.voyarina.caliedu.data.withoutMistake
@@ -77,6 +78,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -280,6 +283,8 @@ data class UiState(
     val textScale: Float = 1f,
     val library: PdfLibrary = PdfLibrary(),
     val libraryBusy: Boolean = false,
+    val tagPromptKey: String = "",
+    val tagPromptTitle: String = "",
     /** 阅读器正在从原文件重读当前讲义。 */
     val docRefreshing: Boolean = false,
     /** 阅读 / 答题里各分组的手动展开覆盖：没记录过的组「有内容就默认展开」。 */
@@ -339,6 +344,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = SettingsStore(app)
     private val lessons = LessonStore(app)
+    private val libraryMutex = Mutex()
     private val generator = LessonGenerator()
     private val broker: RelayBroker get() = generator.relay
 
@@ -438,9 +444,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 授权失效时保留上次扫到的列表，不在启动瞬间弹错误。
         viewModelScope.launch {
             val saved = store.libraryFlow.first()
-            val library = scanLibraryAll(saved)
-            runCatching { store.saveLibrary(library) }
-            state = state.copy(library = library)
+            val scanned = scanLibraryAll(saved)
+            libraryMutex.withLock {
+                val library = scanned.copy(tags = state.library.tags, tagPrompted = state.library.tagPrompted)
+                runCatching { store.saveLibrary(library) }
+                state = state.copy(library = library)
+            }
         }
         viewModelScope.launch {
             val saved = store.quizLibraryFlow.first()
@@ -781,12 +790,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setEntryTags(key: String, tags: List<String>) {
         if (key.isBlank()) return
         val clean = cleanTags(tags)
-        val lib = state.library
-        val nextTags = if (clean.isEmpty()) lib.tags - key else lib.tags + (key to clean)
-        if (nextTags == lib.tags) return
-        val next = lib.copy(tags = nextTags)
-        state = state.copy(library = next)
-        viewModelScope.launch { runCatching { store.saveLibrary(next) } }
+        viewModelScope.launch {
+            libraryMutex.withLock {
+                val lib = state.library
+                val nextTags = if (clean.isEmpty()) lib.tags - key else lib.tags + (key to clean)
+                if (nextTags == lib.tags) return@withLock
+                val next = lib.copy(tags = nextTags)
+                state = state.copy(library = next)
+                runCatching { store.saveLibrary(next) }
+            }
+        }
+    }
+
+    fun setCurrentReadingTags(tags: List<String>) {
+        val record = state.records.firstOrNull { it.id == state.recordId }
+        val key = readingTagKey(record, state.library.allItems, state.recordId)
+        if (key.isNotBlank()) setEntryTags(key, tags)
+    }
+
+    private fun maybePromptTagInvite(record: LessonRecord) {
+        if (!record.isDoc) return
+        val key = readingTagKey(record, state.library.allItems)
+        if (key.isBlank() || key in state.library.tagPrompted) return
+        if (!state.library.tags[key].isNullOrEmpty()) return
+        val lib = state.library.copy(tagPrompted = (state.library.tagPrompted + key).distinct())
+        state = state.copy(library = lib, tagPromptKey = key, tagPromptTitle = record.headline)
+        viewModelScope.launch {
+            libraryMutex.withLock {
+                val latest = state.library
+                val next = latest.copy(tagPrompted = (latest.tagPrompted + key).distinct())
+                runCatching { store.saveLibrary(next) }
+            }
+        }
+    }
+
+    fun dismissTagPrompt() {
+        state = state.copy(tagPromptKey = "", tagPromptTitle = "")
+    }
+
+    fun saveTagPrompt(tags: List<String>) {
+        val key = state.tagPromptKey
+        state = state.copy(tagPromptKey = "", tagPromptTitle = "")
+        if (key.isNotBlank()) setEntryTags(key, tags)
     }
 
     /** 给一份 CSV 题库换标签。 */
@@ -864,9 +909,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (state.libraryBusy) return
         state = state.copy(libraryBusy = true, error = null)
         viewModelScope.launch {
-            val next = scanLibraryAll(state.library)
-            runCatching { store.saveLibrary(next) }
-            state = state.copy(library = next, libraryBusy = false)
+            val scanned = scanLibraryAll(state.library)
+            libraryMutex.withLock {
+                val next = scanned.copy(tags = state.library.tags, tagPrompted = state.library.tagPrompted)
+                runCatching { store.saveLibrary(next) }
+                state = state.copy(library = next, libraryBusy = false)
+            }
         }
     }
 
@@ -2046,6 +2094,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             mark = mark,
             uri = uri,
         )
+        maybePromptTagInvite(record)
         draft = ""
         state = state.copy(
             plan = doc.plan,
@@ -2093,10 +2142,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cursor = (ratio * (newTotal - 1)).roundToInt().coerceIn(0, newTotal - 1)
         val at = if (state.readingAt >= 0) cursor else state.readingAt
 
+        val keptPlan = doc.plan.copy(tags = record.plan.tags)
         val updated = record.copy(
-            title = doc.plan.title,
-            oneLine = doc.plan.oneLine,
-            plan = doc.plan,
+            title = keptPlan.title,
+            oneLine = keptPlan.oneLine,
+            plan = keptPlan,
             contents = doc.contents,
             mark = doc.mark,
             cursor = cursor,
@@ -2105,7 +2155,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             updatedAt = System.currentTimeMillis(),
         )
         state = state.copy(
-            plan = doc.plan,
+            plan = keptPlan,
             contents = doc.contents,
             progress = Progress(idx = cursor),
             readingAt = at,
@@ -2151,11 +2201,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val idx = (if (state.reading && state.readingAt >= 0) state.readingAt else state.progress.idx)
                 .coerceIn(0, total - 1)
             val passed = state.passed.filter { it < total }.toSet()
+            val keptPlan = doc.plan.copy(tags = record.plan.tags)
             val updated = record.copy(
-                title = doc.plan.title,
-                oneLine = doc.plan.oneLine,
+                title = keptPlan.title,
+                oneLine = keptPlan.oneLine,
                 source = raw,
-                plan = doc.plan,
+                plan = keptPlan,
                 contents = emptyMap(),
                 mark = doc.mark,
                 cursor = idx,
@@ -2166,7 +2217,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val evicted = lessons.save(updated)
             reportStoreIssues(evicted)
             state = state.copy(
-                plan = doc.plan,
+                plan = keptPlan,
                 contents = doc.contents,
                 progress = Progress(idx = idx),
                 passed = passed,
@@ -3140,7 +3191,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             null
         }
-        val plan = doc?.plan ?: record.plan
+        val plan = (doc?.plan ?: record.plan).copy(tags = record.plan.tags)
         // 重新切过就用新切出来的正文：节号对不上旧的那一份，混着用会串页。
         val restored = doc?.contents ?: record.contents
         // 讲义只有「读到哪」这一个进度：旧记录里可能只存了 readingAt，
@@ -3182,6 +3233,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
         askInput = ""
         askPartial = ""
+        maybePromptTagInvite(record)
     }
 
     /**
@@ -3198,11 +3250,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             record.plan.outline == doc.plan.outline
         if (sameShape) return record
 
+        val keptPlan = doc.plan.copy(tags = record.plan.tags)
         val updated = record.copy(
-            title = doc.plan.title,
-            oneLine = doc.plan.oneLine,
+            title = keptPlan.title,
+            oneLine = keptPlan.oneLine,
             source = raw,
-            plan = doc.plan,
+            plan = keptPlan,
             contents = doc.contents,
             mark = doc.mark,
             cursor = record.cursor.coerceIn(0, doc.plan.steps.lastIndex),

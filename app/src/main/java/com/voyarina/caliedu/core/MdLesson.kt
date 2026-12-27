@@ -463,14 +463,11 @@ object MdLesson {
             )
         }
         val track = TrackDetector.detect(raw)
-        // 分类必须看内容，不能看 Track：一份用 numpy 讲回归的讲义满篇都是代码特征，
-        // 但它的学科是机器学习。Track 决定怎么教，分类决定它属于哪一门。
-        val guessed = Subject.guess(raw, title)
         return LessonPlan(
             title = title.take(MAX_TITLE),
             kind = track.key,
             oneLine = "${sections.size} 节",
-            tags = if (guessed != null) listOf(guessed) else Subject.normalize(emptyList(), track, title),
+            tags = emptyList(),
             steps = steps,
             needsRun = false,
             outline = outline,

@@ -148,9 +148,9 @@ class MdLessonTest {
     }
 
     @Test
-    fun majorTagAlwaysComesFirst() {
+    fun readingPlanStartsWithoutPresetTags() {
         val parsed = MdLesson.parse(doc, "兜底")
-        assertTrue(parsed.plan.tags.first() in Subject.ALL)
+        assertTrue(parsed.plan.tags.isEmpty())
     }
 
     @Test
@@ -244,9 +244,9 @@ class MdLessonTest {
         assertEquals("第一章", parsed.plan.steps[0].title)
     }
 
-    /** 分类看内容，不看代码特征：讲回归的讲义不该被归到 Python。 */
+    /** Subject.guess 本身仍按内容判断，但阅读解析不再自动把猜测写进标签。 */
     @Test
-    fun categoryFollowsContentNotSyntax() {
+    fun docParsingDoesNotAutoTagGuessedSubject() {
         val text = """
             # 用 numpy 预测鲍鱼年龄
 
@@ -255,6 +255,6 @@ class MdLessonTest {
         """.trimIndent()
 
         assertEquals("机器学习", Subject.guess(text))
-        assertEquals("机器学习", MdLesson.parse(text, "兜底").plan.tags.first())
+        assertTrue(MdLesson.parse(text, "兜底").plan.tags.isEmpty())
     }
 }

@@ -63,6 +63,7 @@ import kotlin.math.abs
 import androidx.compose.ui.text.style.TextOverflow
 import com.voyarina.caliedu.UiState
 import com.voyarina.caliedu.core.Category
+import com.voyarina.caliedu.data.readingTagKey
 import com.voyarina.caliedu.model.OutlineNode
 
 /**
@@ -199,11 +200,19 @@ fun StepDirectorySheet(
     currentIndex: Int = state.progress.idx,
     onPick: (Int) -> Unit,
     onRecategorize: (String) -> Unit,
+    onSaveTags: (List<String>) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val skin = LocalSkin.current
     val plan = state.plan ?: return
     var pickCategory by remember { mutableStateOf(false) }
+    val currentRecord = state.records.firstOrNull { it.id == state.recordId }
+    val userTags = if (state.isDoc) {
+        state.library.tags[readingTagKey(currentRecord, state.library.allItems, state.recordId)].orEmpty()
+    } else {
+        emptyList()
+    }
+    val pillLabel = if (state.isDoc) userTags.joinToString("、").ifBlank { "添加标签" } else Category.majorOf(plan)
 
     val nodes: List<OutlineNode> = remember(plan) {
         if (plan.outline.isNotEmpty()) plan.outline
@@ -238,9 +247,12 @@ fun StepDirectorySheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    Category.majorOf(plan),
+                    pillLabel,
                     fontSize = skin.fs(11.5f),
                     color = skin.accentDeep,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 180.dp),
                 )
                 Spacer(Modifier.width(3.dp))
                 Icon(
@@ -288,15 +300,29 @@ fun StepDirectorySheet(
     }
 
     if (pickCategory) {
-        CategoryPickerDialog(
-            current = Category.majorOf(plan),
-            existing = state.records.map { Category.majorOf(it.plan) }.distinct(),
-            onPick = { major ->
-                pickCategory = false
-                onRecategorize(major)
-            },
-            onDismiss = { pickCategory = false },
-        )
+        if (state.isDoc) {
+            TagEditorDialog(
+                title = "标签",
+                subtitle = plan.title,
+                initial = userTags,
+                suggestions = state.library.tags.values.flatten(),
+                onConfirm = {
+                    pickCategory = false
+                    onSaveTags(it)
+                },
+                onDismiss = { pickCategory = false },
+            )
+        } else {
+            CategoryPickerDialog(
+                current = Category.majorOf(plan),
+                existing = state.records.map { Category.majorOf(it.plan) }.distinct(),
+                onPick = { major ->
+                    pickCategory = false
+                    onRecategorize(major)
+                },
+                onDismiss = { pickCategory = false },
+            )
+        }
     }
 }
 

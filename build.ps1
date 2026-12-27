@@ -504,9 +504,11 @@ function Invoke-Install {
         param([string[]]$Extra)
         $arguments = @('-s', $serial, 'install') + $Extra + @($apk)
         $output = & $script:Adb @arguments 2>&1
-        return [pscustomobject]@{
-            Ok  = [bool]($output -match 'Success')
-            Out = ($output | Out-String).Trim()
+        $text = ($output | ForEach-Object { "$_" }) -join "`n"
+        [pscustomobject]@{
+            Ok      = ($LASTEXITCODE -eq 0)
+            ExitCode = $LASTEXITCODE
+            Out     = $text.Trim()
         }
     }
 
