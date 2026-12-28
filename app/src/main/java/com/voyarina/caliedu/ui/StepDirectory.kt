@@ -7,7 +7,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +54,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
@@ -69,15 +69,10 @@ import com.voyarina.caliedu.model.OutlineNode
 /**
  * 目录弹层的共用骨架：阅读器的分节目录和答题器的题号目录都走这一份。
  *
- * 标题栏放进 LazyColumn 里当第一项，整个面板就是一个原生可滚动的列表：
- * 上滑有正常的惯性和松手滑动，不会卡顿。卡片收起的判定是：
- * 只有按住那一刻目录已经在最顶上，这次手势的下划才把卡片收起来；
- * 从半路开始的下划只把目录滚回顶部，滚到顶后同一次手势也不会顺势收卡片。
+ * 标题栏固定在列表外，连同顶部把手是唯一能把面板下拉关闭的区域；
+ * 列表区域吞掉所有向下的剩余位移和惯性，下划只滚列表，不会把目录带下来。
  */
-@OptIn(
-    androidx.compose.material3.ExperimentalMaterial3Api::class,
-    ExperimentalFoundationApi::class,
-)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun DirectorySheet(
     title: String?,
@@ -88,11 +83,8 @@ internal fun DirectorySheet(
     content: LazyListScope.() -> Unit,
 ) {
     val skin = LocalSkin.current
-    // 没有半屏悬停这一档：打开就是满屏，往下拖直接关掉。
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
-    // 这次按住时目录是不是已经在顶上。
-    val drag = remember { DirectoryDrag() }
 
     LaunchedEffect(initialScrollTo) {
         if (initialScrollTo > 0) runCatching { listState.scrollToItem(initialScrollTo) }
@@ -104,84 +96,85 @@ internal fun DirectorySheet(
         containerColor = skin.bg,
         dragHandle = { SheetDragHandle() },
     ) {
-        Box(
+        Column(
             Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.94f)
-                .pointerInput(listState, drag) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (event.type == PointerEventType.Press) {
-                                drag.atTop = listState.firstVisibleItemIndex == 0 &&
-                                    listState.firstVisibleItemScrollOffset == 0
-                            }
-                        }
-                    }
-                }
-                .nestedScroll(
-                    remember(listState, drag) {
-                        object : NestedScrollConnection {
-                            // 目录还没到顶时，下划剩下的位移只用来把目录滚到顶，不交给卡片收起。
-                            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                                if (source == NestedScrollSource.UserInput) {
-                                    // 同一次手势里只要往列表深处滑过，就不再算「从顶部开始的下划」。
-                                    if (consumed.y < 0f) drag.atTop = false
-                                    if (available.y > 0f && !drag.atTop) return Offset(0f, available.y)
-                                }
-                                return Offset.Zero
-                            }
-
-                            // 同一次手势松手后的惯性也别把卡片带下去。
-                            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
-                                if (!drag.atTop && available.y > 0f) available else Velocity.Zero
-                        }
-                    }
-                )
+                .fillMaxHeight(0.94f),
         ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(skin.bg)
+                    .padding(horizontal = 20.dp),
+            ) {
+                if (!title.isNullOrBlank()) {
+                    Text(
+                        title,
+                        fontSize = skin.bodySize,
+                        fontWeight = FontWeight.Medium,
+                        color = skin.text,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "目录",
+                        fontSize = skin.stepTitleSize * 0.9f,
+                        fontWeight = FontWeight.Bold,
+                        color = skin.text,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        subtitle,
+                        fontSize = skin.fs(11.5f),
+                        color = skin.sub,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    headerExtra()
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp),
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .nestedScroll(
+                        remember {
+                            object : NestedScrollConnection {
+                                override fun onPostScroll(
+                                    consumed: Offset,
+                                    available: Offset,
+                                    source: NestedScrollSource,
+                                ): Offset =
+                                    if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                                        Offset(0f, available.y)
+                                    } else {
+                                        Offset.Zero
+                                    }
+
+                                override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                                    if (available.y > 0f) available else Velocity.Zero
+                            }
+                        }
+                    )
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                if (event.type == PointerEventType.Move) {
+                                    event.changes.forEach { change ->
+                                        if (!change.isConsumed && abs(change.positionChange().y) > 0f) {
+                                            change.consume()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
-                // 标题栏固定在顶部，列表滚动时不跟着划走；又因为它在列表里，
-                // 按住标题栏拖动同样能正常滚动目录，不会误触发卡片收起。
-                stickyHeader(key = "directory_header") {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(skin.bg),
-                    ) {
-                        if (!title.isNullOrBlank()) {
-                            Text(
-                                title,
-                                fontSize = skin.bodySize,
-                                fontWeight = FontWeight.Medium,
-                                color = skin.text,
-                                modifier = Modifier.padding(bottom = 6.dp),
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "目录",
-                                fontSize = skin.stepTitleSize * 0.9f,
-                                fontWeight = FontWeight.Bold,
-                                color = skin.text,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                subtitle,
-                                fontSize = skin.fs(11.5f),
-                                color = skin.sub,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            headerExtra()
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
-                }
                 content()
             }
         }
@@ -228,13 +221,13 @@ fun StepDirectorySheet(
         outlineMarks(nodes, state.passed, currentIndex)
     }
 
-    // 打开时把当前这节滚到眼前，省得每次自己找。标题占列表第 0 项。
+    // 打开时把当前这节滚到眼前，省得每次自己找。
     val cursor = nodes.indexOfFirst { it.step == currentIndex && !it.group }
 
     DirectorySheet(
         title = plan.title,
         subtitle = "${plan.steps.size} 节",
-        initialScrollTo = if (cursor > 0) cursor + 1 else -1,
+        initialScrollTo = if (cursor > 0) cursor else -1,
         onDismiss = onDismiss,
         headerExtra = {
             // 自动分类只看题面，猜错很常见；改的地方就放在这里，看目录时顺手能改。
@@ -436,11 +429,6 @@ private fun OutlineRow(
             )
         }
     }
-}
-
-private class DirectoryDrag {
-    /** 按下那一刻目录是否已在顶部。 */
-    var atTop: Boolean = true
 }
 
 /** 当前这节所属的所有分组下标：打开目录时只展开这一条路径，其余收起来。 */

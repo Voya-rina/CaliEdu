@@ -1282,11 +1282,10 @@ private fun QuizDirectorySheet(
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    // 标题占列表第 0 项，当前题在第一项之后。
     DirectorySheet(
         title = session.title,
         subtitle = "${session.total} 题 · 已答 ${session.answered}",
-        initialScrollTo = if (session.index > 0) session.index + 1 else -1,
+        initialScrollTo = if (session.index > 0) session.index else -1,
         onDismiss = onDismiss,
     ) {
         itemsIndexed(session.questions) { index, q ->
