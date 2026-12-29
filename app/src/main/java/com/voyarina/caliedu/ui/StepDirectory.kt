@@ -1,7 +1,13 @@
 package com.voyarina.caliedu.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -10,68 +16,74 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.Velocity
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.voyarina.caliedu.UiState
 import com.voyarina.caliedu.core.Category
 import com.voyarina.caliedu.data.readingTagKey
 import com.voyarina.caliedu.model.OutlineNode
+import kotlinx.coroutines.launch
 
 /**
  * 目录弹层的共用骨架：阅读器的分节目录和答题器的题号目录都走这一份。
  *
- * 标题栏固定在列表外，连同顶部把手是唯一能把面板下拉关闭的区域；
- * 列表区域吞掉所有向下的剩余位移和惯性，下划只滚列表，不会把目录带下来。
+ * 不套 ModalBottomSheet，自己画一块全屏 Dialog：它的拖动判定铺满整张面板，
+ * 和列表的滚动抢同一串手势，怎么调都会顾此失彼。这里只做两件事：
+ * - 标题栏（把手 + 标题 + 副标题）是唯一可下划收起面板的区域；
+ * - 目录列表是普通 LazyColumn，没有任何拦截，滑动全归它自己。
+ * 返回键与点遮罩同样关闭。
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun DirectorySheet(
     title: String?,
@@ -82,104 +94,131 @@ internal fun DirectorySheet(
     content: LazyListScope.() -> Unit,
 ) {
     val skin = LocalSkin.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val closeDistance = with(LocalDensity.current) { 96.dp.toPx() }
+
+    // 1 = 整块面板在屏幕下方看不见，0 = 完全展开。
+    val slide = remember { Animatable(1f) }
+    var dragPx by remember { mutableFloatStateOf(0f) }
+    var panelPx by remember { mutableFloatStateOf(1f) }
+    var closing by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialScrollTo) {
         if (initialScrollTo > 0) runCatching { listState.scrollToItem(initialScrollTo) }
     }
+    LaunchedEffect(Unit) {
+        slide.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
+    }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = skin.bg,
-        dragHandle = { SheetDragHandle() },
+    fun close() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            val from = (dragPx / panelPx).coerceIn(0f, 1f)
+            dragPx = 0f
+            slide.snapTo(maxOf(slide.value, from))
+            val remain = 1f - slide.value
+            slide.animateTo(1f, tween((220 * remain).toInt().coerceAtLeast(80), easing = FastOutLinearInEasing))
+            onDismiss()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { close() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.94f),
-        ) {
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Color.Black.copy(alpha = 0.32f * (1f - slide.value).coerceIn(0f, 1f))
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { close() }
+            )
             Column(
                 Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .fillMaxHeight(0.94f)
+                    .onSizeChanged { panelPx = it.height.toFloat().coerceAtLeast(1f) }
+                    .graphicsLayer { translationY = slide.value * panelPx + dragPx }
+                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                     .background(skin.bg)
-                    .padding(horizontal = 20.dp),
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
             ) {
-                if (!title.isNullOrBlank()) {
-                    Text(
-                        title,
-                        fontSize = skin.bodySize,
-                        fontWeight = FontWeight.Medium,
-                        color = skin.text,
-                        modifier = Modifier.padding(bottom = 6.dp),
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "目录",
-                        fontSize = skin.stepTitleSize * 0.9f,
-                        fontWeight = FontWeight.Bold,
-                        color = skin.text,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        subtitle,
-                        fontSize = skin.fs(11.5f),
-                        color = skin.sub,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    headerExtra()
-                }
-                Spacer(Modifier.height(8.dp))
-            }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .nestedScroll(
-                        remember {
-                            object : NestedScrollConnection {
-                                override fun onPostScroll(
-                                    consumed: Offset,
-                                    available: Offset,
-                                    source: NestedScrollSource,
-                                ): Offset =
-                                    if (source == NestedScrollSource.UserInput && available.y > 0f) {
-                                        Offset(0f, available.y)
-                                    } else {
-                                        Offset.Zero
-                                    }
-
-                                override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
-                                    if (available.y > 0f) available else Velocity.Zero
-                            }
-                        }
-                    )
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Main)
-                                if (event.type != PointerEventType.Move) continue
-                                // 列表自己还没滚到顶时，下划是它在滚动，事件已经被列表消费了。
-                                // 只有已经在顶部还继续下划，剩下的位移才吞掉，别传给弹层把卡片带下来。
-                                // 上划一概不碰：消费了会打断列表的斜率检测，整个列表就滑不动了。
-                                val atTop = listState.firstVisibleItemIndex == 0 &&
-                                    listState.firstVisibleItemScrollOffset == 0
-                                if (!atTop) continue
-                                event.changes.forEach { change ->
-                                    if (!change.isConsumed && change.positionChange().y > 0f) {
-                                        change.consume()
+                // 固定区：只有按住这一块下划才带动面板，松手时过阈值或甩得够快就收起。
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .draggable(
+                            state = rememberDraggableState { delta ->
+                                if (!closing) dragPx = (dragPx + delta).coerceAtLeast(0f)
+                            },
+                            orientation = Orientation.Vertical,
+                            onDragStopped = { velocity ->
+                                if (velocity > 900f || dragPx > closeDistance) {
+                                    close()
+                                } else {
+                                    scope.launch {
+                                        animate(
+                                            initialValue = dragPx,
+                                            targetValue = 0f,
+                                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                        ) { value, _ -> dragPx = value }
                                     }
                                 }
-                            }
-                        }
-                    },
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                content()
+                            },
+                        )
+                        .padding(horizontal = 20.dp),
+                ) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        SheetDragHandle()
+                    }
+                    if (!title.isNullOrBlank()) {
+                        Text(
+                            title,
+                            fontSize = skin.bodySize,
+                            fontWeight = FontWeight.Medium,
+                            color = skin.text,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "目录",
+                            fontSize = skin.stepTitleSize * 0.9f,
+                            fontWeight = FontWeight.Bold,
+                            color = skin.text,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            subtitle,
+                            fontSize = skin.fs(11.5f),
+                            color = skin.sub,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        headerExtra()
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                ) {
+                    content()
+                }
             }
         }
     }
