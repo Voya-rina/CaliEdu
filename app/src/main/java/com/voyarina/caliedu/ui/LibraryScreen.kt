@@ -672,16 +672,16 @@ private fun buildSections(library: PdfLibrary, docs: List<LessonRecord>): Librar
     val extras = library.extraItems.filter { it.supported && it.uri !in library.hidden }.map { entryFor(it) }
     val orphans = docs.filterNot { it.id in used }.map { Entry(null, it) }
     val everything = perFolder.flatMap { it.second } + extras + orphans
-    // 有阅读记录的（不管在哪个文件夹里）统一提到最上面，不再埋在目录下。
-    val pinned = sort(everything.filter { it.doc != null })
+    // 只在「读到一半」的才提到最上面；读完的放回它原来的文件夹里，不长期占着置顶位。
+    val pinned = sort(everything.filter { it.doc != null && !it.doc.finished })
     val sections = perFolder.map { (folder, entries) ->
         FolderSection(
             folder = folder,
-            entries = sort(entries.filter { it.doc == null }),
+            entries = sort(entries.filter { it.doc == null || it.doc.finished }),
             total = entries.size,
         )
     }
-    val loose = sort((extras + orphans).filter { it.doc == null })
+    val loose = sort((extras + orphans).filter { it.doc == null || it.doc.finished })
     return LibrarySections(sections, pinned, loose)
 }
 
@@ -818,14 +818,14 @@ private fun ReadingTab(
                 val thisDragged = dragFolder == section.folder.treeUri
                 item(key = "folder-$folderKey") {
                     FolderHeader(
-                        folder = section.folder,
+                        name = section.folder.folderName.ifBlank { "文件夹" },
                         count = section.total,
                         busy = busy && section.folder.vault,
                         open = open,
                         dragging = thisDragged,
                         dragOffset = if (thisDragged) dragOffset else 0f,
                         onToggle = { onToggleSection("read:$folderKey", !open) },
-                        onOpenGuide = onGuide,
+                        onOpenGuide = if (section.folder.vault) onGuide else null,
                         onRemove = if (section.folder.vault) null else ({ onRemoveFolder(section.folder) }),
                         onDragStart = { startFolderDrag(section.folder.treeUri, index) },
                         onDrag = { dy -> dragFolderBy(section.folder.treeUri, dy) },
@@ -874,23 +874,26 @@ private fun ReadingTab(
                 }
             }
             if (shownLoose.isNotEmpty()) {
-                item(key = "loose-header") {
-                    Text(
-                        "单独添加",
-                        fontSize = skin.fs(12f),
-                        fontWeight = FontWeight.Medium,
-                        color = skin.sub,
-                        modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+                val looseKey = "__loose"
+                val looseOpen = if (dragging) false else (sectionsOpen["read:$looseKey"] ?: true)
+                item(key = "folder-$looseKey") {
+                    FolderHeader(
+                        name = "单独添加",
+                        count = shownLoose.size,
+                        open = looseOpen,
+                        onToggle = { onToggleSection("read:$looseKey", !looseOpen) },
                     )
                 }
-                items(shownLoose, key = { "l-${it.key}" }) { entry ->
-                    EntryCard(
-                        entry = entry,
-                        tags = entry.userTags(tags),
-                        busy = busy,
-                        onClick = { onClick(entry) },
-                        onMore = { onMore(entry) },
-                    )
+                if (looseOpen) {
+                    items(shownLoose, key = { "l-${it.key}" }) { entry ->
+                        EntryCard(
+                            entry = entry,
+                            tags = entry.userTags(tags),
+                            busy = busy,
+                            onClick = { onClick(entry) },
+                            onMore = { onMore(entry) },
+                        )
+                    }
                 }
             }
             item { Spacer(Modifier.height(16.dp)) }
@@ -898,21 +901,25 @@ private fun ReadingTab(
     }
 }
 
+/**
+ * 文件夹栏和「单独添加」共用这一份：左边箭头 + 文件夹图标 + 名称，右边数量。
+ * 真实文件夹额外支持长按拖动排序（由回调是否传入决定），「单独添加」不参与排序。
+ */
 @Composable
 private fun FolderHeader(
-    folder: LibraryFolder,
+    name: String,
     count: Int,
-    busy: Boolean,
     open: Boolean,
-    dragging: Boolean,
-    dragOffset: Float,
     onToggle: () -> Unit,
-    onOpenGuide: (() -> Unit)?,
-    onRemove: (() -> Unit)?,
-    onDragStart: () -> Unit,
-    onDrag: (Float) -> Unit,
-    onDragEnd: () -> Unit,
-    onHeaderHeight: (Float) -> Unit,
+    busy: Boolean = false,
+    dragging: Boolean = false,
+    dragOffset: Float = 0f,
+    onOpenGuide: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    onDragStart: (() -> Unit)? = null,
+    onDrag: ((Float) -> Unit)? = null,
+    onDragEnd: (() -> Unit)? = null,
+    onHeaderHeight: ((Float) -> Unit)? = null,
 ) {
     val skin = LocalSkin.current
     val angle by animateFloatAsState(if (open) 90f else 0f, label = "folderChevron")
@@ -921,15 +928,18 @@ private fun FolderHeader(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "folderLift",
     )
-    val latestStart by rememberUpdatedState(onDragStart)
-    val latestDrag by rememberUpdatedState(onDrag)
-    val latestEnd by rememberUpdatedState(onDragEnd)
+    val latestStart by rememberUpdatedState(onDragStart ?: {})
+    val latestDrag by rememberUpdatedState<(Float) -> Unit>(onDrag ?: {})
+    val latestEnd by rememberUpdatedState(onDragEnd ?: {})
     val shape = RoundedCornerShape(skin.radiusChoice)
-    val folderKey = folder.treeUri.ifBlank { folder.folderName }
     Row(
         Modifier
             .fillMaxWidth()
-            .onSizeChanged { onHeaderHeight(it.height.toFloat()) }
+            .then(
+                if (onHeaderHeight != null) {
+                    Modifier.onSizeChanged { onHeaderHeight(it.height.toFloat()) }
+                } else Modifier
+            )
             .zIndex(if (dragging) 1f else 0f)
             .graphicsLayer {
                 translationY = if (dragging) dragOffset else 0f
@@ -948,17 +958,21 @@ private fun FolderHeader(
                 shape,
             )
             .clickable(onClick = onToggle)
-            .pointerInput(folderKey) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { latestStart() },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        latestDrag(amount.y)
-                    },
-                    onDragEnd = { latestEnd() },
-                    onDragCancel = { latestEnd() },
-                )
-            }
+            .then(
+                if (onDrag != null) {
+                    Modifier.pointerInput(Unit) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { latestStart() },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                latestDrag(amount.y)
+                            },
+                            onDragEnd = { latestEnd() },
+                            onDragCancel = { latestEnd() },
+                        )
+                    }
+                } else Modifier
+            )
             .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -979,7 +993,7 @@ private fun FolderHeader(
         )
         Spacer(Modifier.width(7.dp))
         Text(
-            folder.folderName.ifBlank { "文件夹" },
+            name,
             fontSize = skin.fs(12.5f),
             fontWeight = FontWeight.Medium,
             color = skin.text,
@@ -997,7 +1011,7 @@ private fun FolderHeader(
             Spacer(Modifier.width(6.dp))
         }
         Text("$count", fontSize = skin.fs(11f), color = skin.sub)
-        if (folder.vault && onOpenGuide != null) {
+        if (onOpenGuide != null) {
             Box(
                 Modifier
                     .size(skin.ui(30f))

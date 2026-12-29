@@ -59,7 +59,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
 import androidx.compose.ui.text.style.TextOverflow
 import com.voyarina.caliedu.UiState
 import com.voyarina.caliedu.core.Category
@@ -163,11 +162,16 @@ internal fun DirectorySheet(
                         awaitPointerEventScope {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Main)
-                                if (event.type == PointerEventType.Move) {
-                                    event.changes.forEach { change ->
-                                        if (!change.isConsumed && abs(change.positionChange().y) > 0f) {
-                                            change.consume()
-                                        }
+                                if (event.type != PointerEventType.Move) continue
+                                // 列表自己还没滚到顶时，下划是它在滚动，事件已经被列表消费了。
+                                // 只有已经在顶部还继续下划，剩下的位移才吞掉，别传给弹层把卡片带下来。
+                                // 上划一概不碰：消费了会打断列表的斜率检测，整个列表就滑不动了。
+                                val atTop = listState.firstVisibleItemIndex == 0 &&
+                                    listState.firstVisibleItemScrollOffset == 0
+                                if (!atTop) continue
+                                event.changes.forEach { change ->
+                                    if (!change.isConsumed && change.positionChange().y > 0f) {
+                                        change.consume()
                                     }
                                 }
                             }
